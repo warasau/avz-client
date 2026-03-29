@@ -27,7 +27,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     UNREFERENCED_PARAMETER(hPrevInstance);
     Log(LogLevel::Info, L"The application starts.");
 
-    // 10. проверка единственной копии через мьютекс)
+    // 10. проверка единственной копии через мьютекс
     HANDLE hMutex = CreateMutex(NULL, TRUE, L"Global\\AVZ_CLIENT_UNIQUE_MUTEX");
     if (hMutex == NULL || GetLastError() == ERROR_ALREADY_EXISTS) {
         if (hMutex) CloseHandle(hMutex);
