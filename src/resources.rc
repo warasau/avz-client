@@ -1,0 +1,25 @@
+#include "resource.h"
+#include <windows.h>
+
+// 1. иконка в трее
+IDI_APP_ICON ICON "..\\assets\\app1.ico"
+
+// 3. контекстное меню
+IDR_TRAY_MENU MENU
+BEGIN
+	POPUP "TrayMenu"
+	BEGIN
+		MENUITEM "Open", IDM_OPEN
+		MENUITEM SEPARATOR
+		MENUITEM "Exit", IDM_EXIT
+	END
+END
+
+// 9. меню главного окна
+IDR_MAIN_MENU MENU
+BEGIN
+	POPUP "File"
+	BEGIN
+		MENUITEM "Exit", IDM_FILE_EXIT
+	END
+END
