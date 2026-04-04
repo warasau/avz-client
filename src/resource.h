@@ -9,5 +9,3 @@
 #define IDM_FILE_EXIT       1003
 
 #define WM_TRAYICON         (WM_USER + 1)
-
-// temp

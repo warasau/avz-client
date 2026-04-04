@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <winsvc.h>
 #include <shellapi.h>
 #include <string>
 #include <fstream>
@@ -6,6 +7,7 @@
 #include <chrono>
 #include <iomanip>
 #include "resource.h"
+
 
 
 NOTIFYICONDATA nid = { 0 };
@@ -22,13 +24,18 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 void AddTrayIcon(HWND hwnd);
 void ShowContextMenu(HWND hwnd);
 void Log(LogLevel level, const std::wstring& message);
+void CheckAndStartService();
+
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine, int nCmdShow) {
     UNREFERENCED_PARAMETER(hPrevInstance);
+    
+    CheckAndStartService();
+
     Log(LogLevel::Info, L"The application starts.");
 
     // 10. проверка единственной копии через мьютекс
-    HANDLE hMutex = CreateMutex(NULL, TRUE, L"Global\\AVZ_CLIENT_UNIQUE_MUTEX");
+    HANDLE hMutex = CreateMutex(NULL, TRUE, L"Local\\AVZ_CLIENT_UNIQUE_MUTEX");
     if (hMutex == NULL || GetLastError() == ERROR_ALREADY_EXISTS) {
         if (hMutex) CloseHandle(hMutex);
         Log(LogLevel::Error, L"Restart detected. Finishing.");
@@ -170,6 +177,25 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
     return 0;
 }
 
+void CheckAndStartService() {
+    SC_HANDLE hSCM = OpenSCManager(NULL, NULL, SC_MANAGER_CONNECT);
+    if (!hSCM) return;
+
+    SC_HANDLE hService = OpenServiceW(hSCM, L"avz-service", SERVICE_QUERY_STATUS | SERVICE_START);
+    if (hService) {
+        SERVICE_STATUS_PROCESS ssp;
+        DWORD bytesNeeded;
+        if (QueryServiceStatusEx(hService, SC_STATUS_PROCESS_INFO, (LPBYTE)&ssp, sizeof(ssp), &bytesNeeded)) {
+            if (ssp.dwCurrentState == SERVICE_STOPPED || ssp.dwCurrentState == SERVICE_STOP_PENDING) {
+                StartServiceW(hService, 0, NULL);
+            }
+        }
+        CloseServiceHandle(hService);
+    }
+    CloseServiceHandle(hSCM);
+}
+
+
 void AddTrayIcon(HWND hwnd) {
     memset(&nid, 0, sizeof(nid));
     nid.cbSize = sizeof(NOTIFYICONDATA);
@@ -197,7 +223,11 @@ void ShowContextMenu(HWND hwnd) {
 }
 
 void Log(LogLevel level, const std::wstring& message) {
-    std::wofstream logFile("app_log.txt", std::ios::app);
+    wchar_t tempPath[MAX_PATH];
+    GetTempPathW(MAX_PATH, tempPath);
+    std::wstring logPath = std::wstring(tempPath) + L"avz_client_log.txt";
+
+    std::wofstream logFile(logPath, std::ios::app);
     if (!logFile.is_open()) return;
 
     auto in_time_t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
