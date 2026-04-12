@@ -1,0 +1,152 @@
+#include "ui.h"
+#include "rpc_client.h"
+#include "../common/resource.h"
+#include "logging.h"
+#include <shellapi.h>
+
+static NOTIFYICONDATAW nid = { 0 };
+static HWND hMainWnd = NULL;
+static UINT uTaskbarRestartMsg = 0;
+
+void AddTrayIcon(HWND hwnd) {
+    memset(&nid, 0, sizeof(nid));
+    nid.cbSize = sizeof(NOTIFYICONDATAW);
+    nid.hWnd = hwnd;
+    nid.uID = IDI_APP_ICON;
+    nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    nid.uCallbackMessage = WM_TRAYICON;
+    nid.hIcon = LoadIconW(GetModuleHandle(NULL), MAKEINTRESOURCEW(IDI_APP_ICON));
+    wcscpy_s(nid.szTip, L"avz-client");
+
+    Shell_NotifyIconW(NIM_ADD, &nid);
+}
+
+void ShowContextMenu(HWND hwnd) {
+    POINT pt;
+    GetCursorPos(&pt);
+    HMENU hMenu = LoadMenuW(GetModuleHandle(NULL), MAKEINTRESOURCEW(IDR_TRAY_MENU));
+    if (hMenu) {
+        HMENU hSubMenu = GetSubMenu(hMenu, 0);
+        SetForegroundWindow(hwnd);
+        TrackPopupMenu(hSubMenu, TPM_BOTTOMALIGN | TPM_LEFTALIGN, pt.x, pt.y, 0, hwnd, NULL);
+        DestroyMenu(hMenu);
+    }
+}
+
+LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+    if (uMsg == uTaskbarRestartMsg) {
+        AddTrayIcon(hwnd);
+        return 0;
+    }
+
+    switch (uMsg) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        RECT rect;
+        GetClientRect(hwnd, &rect);
+        SetBkMode(hdc, TRANSPARENT);
+        HFONT hFont = CreateFontW(30, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Arial");
+        SelectObject(hdc, hFont);
+        DrawTextW(hdc, L"pz-2:)", -1, &rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DeleteObject(hFont);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+
+    case WM_TRAYICON:
+        if (lParam == WM_LBUTTONUP) {
+            ShowWindow(hwnd, SW_SHOW);
+            SetForegroundWindow(hwnd);
+        }
+        else if (lParam == WM_RBUTTONUP) {
+            ShowContextMenu(hwnd);
+        }
+        break;
+
+    case WM_COMMAND:
+        switch (LOWORD(wParam)) {
+        case IDM_OPEN:
+            // 1.4 Контекстное меню должно содержать пункт "Открыть"
+            ShowWindow(hwnd, SW_SHOW);
+            break;
+
+        case IDM_EXIT:
+        case IDM_FILE_EXIT: {
+            // 2.3 Пункт Выход в главном меню должен останавливать Windows-службу
+            // 2.4 Пункт Выход в контекстном меню должен останавливать Windows-службу
+            long status = SendServiceStopCommand();
+
+            if (status == 0) {
+                Log(LogLevel::Info, L"[UI] Administrator command accepted by Service. Service will terminate all clients.");
+            }
+            else if (status == 5) {
+                Log(LogLevel::Info, L"[UI] Stop command rejected (Not Admin). Closing application for current user only.");
+            }
+            else {
+                Log(LogLevel::Error, L"[UI] Failed to communicate with Service. Closing application anyway.");
+            }
+
+            DestroyWindow(hwnd);
+            break;
+        }
+        }
+        break;
+
+    case WM_CLOSE:
+        ShowWindow(hwnd, SW_HIDE);
+        return 0;
+
+    case WM_DESTROY:
+        Shell_NotifyIconW(NIM_DELETE, &nid);
+        PostQuitMessage(0);
+        return 0;
+
+    default:
+        return DefWindowProcW(hwnd, uMsg, wParam, lParam);
+    }
+    return 0;
+}
+
+int RunUI(HINSTANCE hInstance, int nCmdShow, bool runHidden) {
+    uTaskbarRestartMsg = RegisterWindowMessageW(L"TaskbarCreated");
+
+    const wchar_t CLASS_NAME[] = L"AVZ_CLIENT_WindowClass";
+    WNDCLASSW wc = { 0 };
+    wc.lpfnWndProc = WindowProc;
+    wc.hInstance = hInstance;
+    wc.lpszClassName = CLASS_NAME;
+    wc.hIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(IDI_APP_ICON));
+    wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+    wc.lpszMenuName = MAKEINTRESOURCEW(IDR_MAIN_MENU);
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+
+    if (!RegisterClassW(&wc)) return 0;
+
+    hMainWnd = CreateWindowExW(
+        0, CLASS_NAME, L"avz-client",
+        WS_OVERLAPPEDWINDOW,
+        GetSystemMetrics(SM_CXSCREEN) / 2 - 125,
+        GetSystemMetrics(SM_CYSCREEN) / 2 - 75,
+        250, 150, NULL, NULL, hInstance, NULL
+    );
+
+    if (!hMainWnd) return 0;
+
+    AddTrayIcon(hMainWnd);
+
+    if (runHidden) {
+        ShowWindow(hMainWnd, SW_HIDE);
+    }
+    else {
+        ShowWindow(hMainWnd, nCmdShow);
+    }
+
+    MSG msg = { 0 };
+    while (GetMessageW(&msg, NULL, 0, 0)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    return (int)msg.wParam;
+}

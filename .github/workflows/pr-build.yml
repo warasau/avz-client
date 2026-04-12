@@ -1,32 +1,29 @@
-name: Pull Request Check
+name: Build C++ Windows App
 
 on:
+  push:
+    branches: [ "main", "master" ]
   pull_request:
-    branches: 
-      - main
-      - master
-      - develop
+    branches: [ "main", "master" ]
 
 jobs:
-  build-windows:
-    name: Build C++ Project (Windows)
-    runs-on: windows-latest 
+  build:
+    runs-on: windows-latest
 
     steps:
     - name: Checkout repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v3
 
     - name: Configure CMake
-      run: cmake -B build
+      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=Release
 
-    - name: Build Release
-      run: cmake --build build --config Release
+    - name: Build
+      run: cmake --build ${{github.workspace}}/build --config Release
 
     - name: Upload Artifacts
       uses: actions/upload-artifact@v4
       with:
         name: avz-binaries
         path: |
-          build/Release/avz-client.exe
-          build/Release/avz-service.exe
-        retention-days: 365
+          ${{github.workspace}}/build/Release/avz-client.exe
+          ${{github.workspace}}/build/Release/avz-service.exe
