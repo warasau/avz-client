@@ -1,0 +1,11 @@
+[
+    uuid("5bd76ae0-debb-4ac6-bebc-b5fe832e0001"),
+    version(1.0)
+]
+interface service_rpc
+{
+    void RpcStopService();
+}
+
+// cd idl
+// midl /app_config service_rpc.idl
