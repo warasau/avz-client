@@ -87,7 +87,6 @@ void LaunchClientInSession(DWORD sessionId, bool hidden) {
     si.StartupInfo.cb = sizeof(si);
     si.StartupInfo.lpDesktop = (LPWSTR)L"winsta0\\default";
 
-    // ИСПРАВЛЕНИЕ: Явно указываем флаг показа окна для CreateProcessAsUser
     si.StartupInfo.dwFlags = STARTF_USESHOWWINDOW;
     si.StartupInfo.wShowWindow = hidden ? SW_HIDE : SW_SHOW;
 

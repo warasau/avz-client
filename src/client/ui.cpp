@@ -78,39 +78,35 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
         case IDM_FILE_EXIT: {
             long status = SendServiceStopCommand();
 
-            if (status == 5) { // ERROR_ACCESS_DENIED
+            if (status == 5) {
                 Log(LogLevel::Info, L"[UI] Access Denied. Invoking modern UAC prompt...");
 
                 wchar_t exePath[MAX_PATH];
                 GetModuleFileNameW(NULL, exePath, MAX_PATH);
 
-                // Вызываем НАСТОЯЩИЙ UAC prompt (Shield Icon)
                 SHELLEXECUTEINFOW sei = { sizeof(sei) };
                 sei.fMask = SEE_MASK_NOCLOSEPROCESS;
                 sei.hwnd = hwnd;
-                sei.lpVerb = L"runas"; // Это триггерит UAC
+                sei.lpVerb = L"runas";
                 sei.lpFile = exePath;
-                sei.lpParameters = L"--stop-service"; // Запускаем сами себя с флагом остановки
+                sei.lpParameters = L"--stop-service";
                 sei.nShow = SW_HIDE;
 
                 if (ShellExecuteExW(&sei)) {
                     Log(LogLevel::Info, L"[UI] UAC prompt accepted. Waiting for elevated process...");
 
-                    // Ждем, пока elevated процесс отправит команду и завершится
                     WaitForSingleObject(sei.hProcess, INFINITE);
 
-                    // Узнаем, успешно ли elevated процесс отправил команду
                     DWORD exitCode = 0;
                     GetExitCodeProcess(sei.hProcess, &exitCode);
                     CloseHandle(sei.hProcess);
 
                     if (exitCode == 0) {
                         Log(LogLevel::Info, L"[UI] Elevated process stopped the service successfully.");
-                        status = 0; // Имитируем успех для локального закрытия
+                        status = 0; 
                     }
                     else {
                         Log(LogLevel::Error, L"[UI] Elevated process failed to stop the service.");
-                        // Не закрываем окно, если админ процесс почему-то упал
                         return 0;
                     }
                 }
@@ -122,13 +118,13 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
                     else {
                         Log(LogLevel::Error, L"[UI] ShellExecuteEx failed. Error: " + std::to_wstring(err));
                     }
-                    return 0; // Пользователь отменил UAC, не закрываем окно
+                    return 0;
                 }
             }
 
             if (status == 0) {
                 Log(LogLevel::Info, L"[UI] Service will terminate all clients.");
-                DestroyWindow(hwnd); // Закрываем свое окно
+                DestroyWindow(hwnd);
             }
             else if (status != 5) {
                 Log(LogLevel::Error, L"[UI] Failed to communicate with Service.");
@@ -185,13 +181,12 @@ int RunUI(HINSTANCE hInstance, int nCmdShow, bool runHidden) {
         ShowWindow(hMainWnd, SW_HIDE);
     }
     else {
-        // ИСПРАВЛЕНИЕ: Форсируем показ окна и забираем фокус
         ShowWindow(hMainWnd, SW_SHOWNORMAL);
         SetForegroundWindow(hMainWnd);
         BringWindowToTop(hMainWnd);
     }
 
-    UpdateWindow(hMainWnd); // Принудительно отрисовываем окно
+    UpdateWindow(hMainWnd);
 
     MSG msg = { 0 };
     while (GetMessageW(&msg, NULL, 0, 0)) {

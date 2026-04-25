@@ -5,10 +5,8 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_compile_definitions(UNICODE _UNICODE)
 
-# Папка для автосгенерированных файлов RPC
 set(MIDL_OUT "${CMAKE_CURRENT_BINARY_DIR}")
 
-# 3. Генерить idl в конвейере
 add_custom_command(
     OUTPUT "${MIDL_OUT}/service_rpc.h"
            "${MIDL_OUT}/service_rpc_c.c"
@@ -20,8 +18,6 @@ add_custom_command(
 )
 
 add_custom_target(rpc_idl_target DEPENDS "${MIDL_OUT}/service_rpc.h" "${MIDL_OUT}/service_rpc_c.c" "${MIDL_OUT}/service_rpc_s.c")
-
-# Указываем компилятору, что это C-файлы
 set_source_files_properties("${MIDL_OUT}/service_rpc_c.c" "${MIDL_OUT}/service_rpc_s.c" PROPERTIES LANGUAGE C)
 
 include_directories("${MIDL_OUT}" "${CMAKE_CURRENT_SOURCE_DIR}/src/common")
@@ -31,7 +27,7 @@ set(CLIENT_SOURCES
     src/client/main.cpp
     src/client/ui.cpp
     src/client/rpc_client.cpp
-    "${MIDL_OUT}/service_rpc_c.c" # Автосгенерированный файл
+    "${MIDL_OUT}/service_rpc_c.c"
     src/common/logging.cpp
     src/common/resources.rc
 )
@@ -47,7 +43,7 @@ set(SERVICE_SOURCES
     src/service/service_main.cpp
     src/service/process_mgr.cpp
     src/service/rpc_server.cpp
-    "${MIDL_OUT}/service_rpc_s.c" # Автосгенерированный файл
+    "${MIDL_OUT}/service_rpc_s.c"
     src/common/logging.cpp
 )
 
