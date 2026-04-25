@@ -1,0 +1,12 @@
+[
+    uuid("5bd76ae0-debb-4ac6-bebc-b5fe832e0001"),
+    version(1.0)
+]
+interface service_rpc
+{
+    long RpcStopService();
+    long RpcRequestClientLaunch(unsigned long sessionId, boolean hidden);
+}
+
+// cd idl
+// midl /env x64 service_rpc.idl
