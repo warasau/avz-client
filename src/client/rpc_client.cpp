@@ -64,5 +64,3 @@ bool SendLaunchRequestToService(DWORD sessionId, bool hidden) {
 
 void* __RPC_USER midl_user_allocate(size_t size) { return malloc(size); }
 void __RPC_USER midl_user_free(void* p) { free(p); }
-
-#include "service_rpc_c.c"

@@ -56,29 +56,27 @@ void CleanupProcessManager() {
 }
 
 void LaunchClientInSession(DWORD sessionId, bool hidden) {
-    if (sessionId == 0) return; 
+    if (sessionId == 0) return;
 
     HANDLE hToken = NULL;
-    if (!WTSQueryUserToken(sessionId, &hToken)) return; 
+    if (!WTSQueryUserToken(sessionId, &hToken)) return;
 
-    Log(LogLevel::Info, L"[ProcessMgr] Attempting to launch client in session: " + std::to_wstring(sessionId));
+    Log(LogLevel::Info, L"[ProcessMgr] Attempting to launch client in session: " + std::to_wstring(sessionId) + (hidden ? L" (Hidden)" : L" (Visible)"));
 
     HANDLE hPrimaryToken = NULL;
     if (!DuplicateTokenEx(hToken, MAXIMUM_ALLOWED, NULL, SecurityIdentification, TokenPrimary, &hPrimaryToken)) {
-        Log(LogLevel::Error, L"[ProcessMgr] DuplicateTokenEx failed. Error: " + std::to_wstring(GetLastError()));
         CloseHandle(hToken);
         return;
     }
 
     LPVOID pEnv = NULL;
-    if (!CreateEnvironmentBlock(&pEnv, hPrimaryToken, FALSE)) {
-        Log(LogLevel::Error, L"[ProcessMgr] CreateEnvironmentBlock failed. Error: " + std::to_wstring(GetLastError()));
-    }
+    CreateEnvironmentBlock(&pEnv, hPrimaryToken, FALSE);
 
     wchar_t exePath[MAX_PATH];
     GetModuleFileNameW(NULL, exePath, MAX_PATH);
     std::wstring pathStr = exePath;
     std::wstring clientPath = pathStr.substr(0, pathStr.find_last_of(L"\\/")) + L"\\avz-client.exe";
+
     std::wstring cmdLine = L"\"" + clientPath + L"\"";
     if (hidden) cmdLine += L" --hidden";
 
@@ -88,22 +86,21 @@ void LaunchClientInSession(DWORD sessionId, bool hidden) {
     STARTUPINFOEXW si = { 0 };
     si.StartupInfo.cb = sizeof(si);
     si.StartupInfo.lpDesktop = (LPWSTR)L"winsta0\\default";
+
+    // ИСПРАВЛЕНИЕ: Явно указываем флаг показа окна для CreateProcessAsUser
+    si.StartupInfo.dwFlags = STARTF_USESHOWWINDOW;
+    si.StartupInfo.wShowWindow = hidden ? SW_HIDE : SW_SHOW;
+
     PROCESS_INFORMATION pi = { 0 };
 
-    Log(LogLevel::Info, L"[ProcessMgr] Executing CreateProcessAsUserW...");
     if (CreateProcessAsUserW(hPrimaryToken, clientPath.c_str(), cmdBuffer.data(), NULL, NULL, FALSE,
         CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED | NORMAL_PRIORITY_CLASS,
         pEnv, NULL, &si.StartupInfo, &pi))
     {
-        Log(LogLevel::Info, L"[ProcessMgr] Process created (PID: " + std::to_wstring(pi.dwProcessId) + L"). Assigning to Job Object...");
         AssignProcessToJobObject(g_hJobObject, pi.hProcess);
         ResumeThread(pi.hThread);
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
-        Log(LogLevel::Info, L"[ProcessMgr] Client successfully launched and resumed.");
-    }
-    else {
-        Log(LogLevel::Error, L"[ProcessMgr] CreateProcessAsUserW failed. Error: " + std::to_wstring(GetLastError()));
     }
 
     if (pEnv) DestroyEnvironmentBlock(pEnv);

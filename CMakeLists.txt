@@ -1,33 +1,58 @@
 ﻿cmake_minimum_required(VERSION 3.20)
-project(avz-project VERSION 1.0 LANGUAGES CXX)
+project(avz-project VERSION 1.0 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_compile_definitions(UNICODE _UNICODE)
 
-include_directories("${CMAKE_CURRENT_SOURCE_DIR}/idl" "${CMAKE_CURRENT_SOURCE_DIR}/src/common")
+# Папка для автосгенерированных файлов RPC
+set(MIDL_OUT "${CMAKE_CURRENT_BINARY_DIR}")
 
+# 3. Генерить idl в конвейере
+add_custom_command(
+    OUTPUT "${MIDL_OUT}/service_rpc.h"
+           "${MIDL_OUT}/service_rpc_c.c"
+           "${MIDL_OUT}/service_rpc_s.c"
+    COMMAND midl /nologo /env x64 /Oicf /h service_rpc.h /cstub service_rpc_c.c /sstub service_rpc_s.c "${CMAKE_CURRENT_SOURCE_DIR}/idl/service_rpc.idl"
+    WORKING_DIRECTORY "${MIDL_OUT}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/idl/service_rpc.idl"
+    COMMENT "Compiling IDL to C code..."
+)
+
+add_custom_target(rpc_idl_target DEPENDS "${MIDL_OUT}/service_rpc.h" "${MIDL_OUT}/service_rpc_c.c" "${MIDL_OUT}/service_rpc_s.c")
+
+# Указываем компилятору, что это C-файлы
+set_source_files_properties("${MIDL_OUT}/service_rpc_c.c" "${MIDL_OUT}/service_rpc_s.c" PROPERTIES LANGUAGE C)
+
+include_directories("${MIDL_OUT}" "${CMAKE_CURRENT_SOURCE_DIR}/src/common")
+
+# ==================== КЛИЕНТ ====================
 set(CLIENT_SOURCES
     src/client/main.cpp
     src/client/ui.cpp
     src/client/rpc_client.cpp
+    "${MIDL_OUT}/service_rpc_c.c" # Автосгенерированный файл
     src/common/logging.cpp
     src/common/resources.rc
 )
 
 add_executable(avz-client WIN32 ${CLIENT_SOURCES})
-target_link_libraries(avz-client PRIVATE Shell32.lib User32.lib Gdi32.lib Advapi32.lib Rpcrt4.lib)
+add_dependencies(avz-client rpc_idl_target)
+target_link_libraries(avz-client PRIVATE Shell32.lib User32.lib Gdi32.lib Advapi32.lib Rpcrt4.lib Credui.lib)
 set_property(TARGET avz-client PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 
+# ==================== СЕРВИС ====================
 set(SERVICE_SOURCES
     src/service/service_main.cpp
     src/service/process_mgr.cpp
     src/service/rpc_server.cpp
+    "${MIDL_OUT}/service_rpc_s.c" # Автосгенерированный файл
     src/common/logging.cpp
 )
 
 add_executable(avz-service ${SERVICE_SOURCES})
+add_dependencies(avz-service rpc_idl_target)
 set_property(TARGET avz-service PROPERTY WIN32_EXECUTABLE OFF)
 target_link_libraries(avz-service PRIVATE Advapi32.lib Wtsapi32.lib Userenv.lib Rpcrt4.lib)
 set_property(TARGET avz-service PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

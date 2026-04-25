@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <winsvc.h>
 #include <tlhelp32.h>
+#include <shellapi.h> 
 #include <string>
 #include "ui.h"
 #include "rpc_client.h"
@@ -64,10 +65,12 @@ bool IsParentAvzService() {
 }
 
 bool CheckAndStartServiceIfNeeded() {
+    // Подключаемся к SCM с базовыми правами (доступно без админа)
     SC_HANDLE hSCM = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
     if (!hSCM) return false;
 
-    SC_HANDLE hService = OpenServiceW(hSCM, L"avz-service", SERVICE_QUERY_STATUS | SERVICE_START);
+    // Открываем только для запроса статуса (доступно без админа)
+    SC_HANDLE hService = OpenServiceW(hSCM, L"avz-service", SERVICE_QUERY_STATUS);
     if (!hService) {
         CloseServiceHandle(hSCM);
         return false;
@@ -79,15 +82,34 @@ bool CheckAndStartServiceIfNeeded() {
 
     if (QueryServiceStatusEx(hService, SC_STATUS_PROCESS_INFO, (LPBYTE)&ssp, sizeof(ssp), &bytesNeeded)) {
         if (ssp.dwCurrentState == SERVICE_STOPPED) {
-            Log(LogLevel::Info, L"[Client] Service is stopped. Attempting to start it...");
-            if (StartServiceW(hService, 0, NULL)) {
+            Log(LogLevel::Info, L"[Client] Service is stopped. Elevating to start it...");
+
+            // Если служба остановлена, запуск требует прав админа. Вызываем UAC!
+            wchar_t exePath[MAX_PATH];
+            GetModuleFileNameW(NULL, exePath, MAX_PATH);
+
+            SHELLEXECUTEINFOW sei = { sizeof(sei) };
+            sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+            sei.lpVerb = L"runas"; // Вызывает окно UAC
+            sei.lpFile = exePath;
+            sei.lpParameters = L"--start-service";
+            sei.nShow = SW_HIDE;
+
+            if (ShellExecuteExW(&sei)) {
+                // Ждем, пока elevated-процесс запустит службу
+                WaitForSingleObject(sei.hProcess, INFINITE);
+                CloseHandle(sei.hProcess);
                 serviceStartedByUs = true;
-                Log(LogLevel::Info, L"[Client] Start command sent. Waiting for SERVICE_RUNNING state...");
+
+                Log(LogLevel::Info, L"[Client] Waiting for SERVICE_RUNNING state...");
                 while (ssp.dwCurrentState != SERVICE_RUNNING) {
                     Sleep(500);
                     QueryServiceStatusEx(hService, SC_STATUS_PROCESS_INFO, (LPBYTE)&ssp, sizeof(ssp), &bytesNeeded);
                 }
-                Log(LogLevel::Info, L"[Client] Service is now running. Client will exit.");
+                Log(LogLevel::Info, L"[Client] Service is now running.");
+            }
+            else {
+                Log(LogLevel::Error, L"[Client] UAC prompt rejected. Cannot start service.");
             }
         }
     }
@@ -101,23 +123,37 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     UNREFERENCED_PARAMETER(hPrevInstance);
     std::wstring cmdLine(pCmdLine);
 
+    // Скрытый флаг для старта службы (запускается после окна UAC)
+    if (cmdLine.find(L"--start-service") != std::wstring::npos) {
+        SC_HANDLE hSCM = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+        if (hSCM) {
+            SC_HANDLE hService = OpenServiceW(hSCM, L"avz-service", SERVICE_START);
+            if (hService) {
+                StartServiceW(hService, 0, NULL);
+                CloseServiceHandle(hService);
+            }
+            CloseServiceHandle(hSCM);
+        }
+        return 0;
+    }
+
     if (cmdLine.find(L"--stop-service") != std::wstring::npos) {
         Log(LogLevel::Info, L"[Client CLI] Sending stop command to service via RPC...");
         long status = SendServiceStopCommand();
 
         if (status == 0) {
             Log(LogLevel::Info, L"[Client CLI] Success: Stop command accepted by service.");
-            MessageBoxW(NULL, L"Service stop command sent successfully.", L"Success", MB_OK | MB_ICONINFORMATION);
+            // Возвращаем 0, UI поймет, что всё хорошо
+            return 0;
         }
         else if (status == 5) {
-            Log(LogLevel::Error, L"[Client CLI] Error: Access Denied. Must run as Administrator.");
-            MessageBoxW(NULL, L"Access Denied. You must run this command as Administrator.", L"Error", MB_OK | MB_ICONERROR);
+            Log(LogLevel::Error, L"[Client CLI] Error: Access Denied. UAC elevation failed?");
+            return 5;
         }
         else {
             Log(LogLevel::Error, L"[Client CLI] Error: Failed to connect to service.");
-            MessageBoxW(NULL, L"Failed to connect to service.", L"Error", MB_OK | MB_ICONERROR);
+            return 1;
         }
-        return 0;
     }
 
     Log(LogLevel::Info, L"[Client] Starting initialization...");

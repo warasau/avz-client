@@ -3,6 +3,10 @@
 #include "../common/resource.h"
 #include "logging.h"
 #include <shellapi.h>
+#include <wincred.h>
+
+#pragma comment(lib, "Credui.lib")
+#pragma comment(lib, "Advapi32.lib")
 
 static NOTIFYICONDATAW nid = { 0 };
 static HWND hMainWnd = NULL;
@@ -67,27 +71,69 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
     case WM_COMMAND:
         switch (LOWORD(wParam)) {
         case IDM_OPEN:
-            // 1.4 Контекстное меню должно содержать пункт "Открыть"
             ShowWindow(hwnd, SW_SHOW);
             break;
 
         case IDM_EXIT:
         case IDM_FILE_EXIT: {
-            // 2.3 Пункт Выход в главном меню должен останавливать Windows-службу
-            // 2.4 Пункт Выход в контекстном меню должен останавливать Windows-службу
             long status = SendServiceStopCommand();
 
-            if (status == 0) {
-                Log(LogLevel::Info, L"[UI] Administrator command accepted by Service. Service will terminate all clients.");
-            }
-            else if (status == 5) {
-                Log(LogLevel::Info, L"[UI] Stop command rejected (Not Admin). Closing application for current user only.");
-            }
-            else {
-                Log(LogLevel::Error, L"[UI] Failed to communicate with Service. Closing application anyway.");
+            if (status == 5) { // ERROR_ACCESS_DENIED
+                Log(LogLevel::Info, L"[UI] Access Denied. Invoking modern UAC prompt...");
+
+                wchar_t exePath[MAX_PATH];
+                GetModuleFileNameW(NULL, exePath, MAX_PATH);
+
+                // Вызываем НАСТОЯЩИЙ UAC prompt (Shield Icon)
+                SHELLEXECUTEINFOW sei = { sizeof(sei) };
+                sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+                sei.hwnd = hwnd;
+                sei.lpVerb = L"runas"; // Это триггерит UAC
+                sei.lpFile = exePath;
+                sei.lpParameters = L"--stop-service"; // Запускаем сами себя с флагом остановки
+                sei.nShow = SW_HIDE;
+
+                if (ShellExecuteExW(&sei)) {
+                    Log(LogLevel::Info, L"[UI] UAC prompt accepted. Waiting for elevated process...");
+
+                    // Ждем, пока elevated процесс отправит команду и завершится
+                    WaitForSingleObject(sei.hProcess, INFINITE);
+
+                    // Узнаем, успешно ли elevated процесс отправил команду
+                    DWORD exitCode = 0;
+                    GetExitCodeProcess(sei.hProcess, &exitCode);
+                    CloseHandle(sei.hProcess);
+
+                    if (exitCode == 0) {
+                        Log(LogLevel::Info, L"[UI] Elevated process stopped the service successfully.");
+                        status = 0; // Имитируем успех для локального закрытия
+                    }
+                    else {
+                        Log(LogLevel::Error, L"[UI] Elevated process failed to stop the service.");
+                        // Не закрываем окно, если админ процесс почему-то упал
+                        return 0;
+                    }
+                }
+                else {
+                    DWORD err = GetLastError();
+                    if (err == ERROR_CANCELLED) {
+                        Log(LogLevel::Info, L"[UI] UAC prompt cancelled by user.");
+                    }
+                    else {
+                        Log(LogLevel::Error, L"[UI] ShellExecuteEx failed. Error: " + std::to_wstring(err));
+                    }
+                    return 0; // Пользователь отменил UAC, не закрываем окно
+                }
             }
 
-            DestroyWindow(hwnd);
+            if (status == 0) {
+                Log(LogLevel::Info, L"[UI] Service will terminate all clients.");
+                DestroyWindow(hwnd); // Закрываем свое окно
+            }
+            else if (status != 5) {
+                Log(LogLevel::Error, L"[UI] Failed to communicate with Service.");
+                DestroyWindow(hwnd);
+            }
             break;
         }
         }
@@ -139,8 +185,13 @@ int RunUI(HINSTANCE hInstance, int nCmdShow, bool runHidden) {
         ShowWindow(hMainWnd, SW_HIDE);
     }
     else {
-        ShowWindow(hMainWnd, nCmdShow);
+        // ИСПРАВЛЕНИЕ: Форсируем показ окна и забираем фокус
+        ShowWindow(hMainWnd, SW_SHOWNORMAL);
+        SetForegroundWindow(hMainWnd);
+        BringWindowToTop(hMainWnd);
     }
+
+    UpdateWindow(hMainWnd); // Принудительно отрисовываем окно
 
     MSG msg = { 0 };
     while (GetMessageW(&msg, NULL, 0, 0)) {
