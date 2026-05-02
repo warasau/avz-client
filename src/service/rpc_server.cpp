@@ -2,8 +2,10 @@
 #include <windows.h>
 #include <iostream>
 #include "service_rpc.h" 
-#include "../common/logging.h"
+#include "license_mgr.h"
+#include "logging.h"
 #include "process_mgr.h"
+#include "auth_mgr.h"
 
 #pragma comment(lib, "Rpcrt4.lib")
 
@@ -34,11 +36,11 @@ long RpcStopService(handle_t IDL_handle) {
     if (IsCallerAdmin()) {
         Log(LogLevel::Info, L"[RPC Server] Stop command received from Administrator. Stopping service...");
         if (g_hStopEvent) SetEvent(g_hStopEvent);
-        return 0; // Успех
+        return 0;
     }
     else {
         Log(LogLevel::Info, L"[RPC Server] Stop command rejected. Caller is not an Administrator.");
-        return 5; // ERROR_ACCESS_DENIED
+        return 5;
     }
 }
 
@@ -46,6 +48,73 @@ long RpcStopService(handle_t IDL_handle) {
 long RpcRequestClientLaunch(handle_t IDL_handle, unsigned long sessionId, boolean hidden) {
     UNREFERENCED_PARAMETER(IDL_handle);
     LaunchClientInSession(sessionId, hidden == TRUE);
+    return 0;
+}
+
+long RpcLogin(handle_t IDL_handle, const wchar_t* username, const wchar_t* password) {
+    UNREFERENCED_PARAMETER(IDL_handle);
+    bool success = AuthManager::GetInstance().Login(username, password);
+    return success ? 0 : 1;
+}
+
+long RpcLogout(handle_t IDL_handle) {
+    UNREFERENCED_PARAMETER(IDL_handle);
+    AuthManager::GetInstance().Logout();
+    return 0;
+}
+
+long RpcGetAuthStatus(handle_t IDL_handle, wchar_t** username) {
+    UNREFERENCED_PARAMETER(IDL_handle);
+
+    if (AuthManager::GetInstance().IsAuthenticated()) {
+        std::wstring uname = AuthManager::GetInstance().GetUsername();
+        // 8. Выдаем клиенту только Имя
+        *username = (wchar_t*)midl_user_allocate((uname.length() + 1) * sizeof(wchar_t));
+        wcscpy_s(*username, uname.length() + 1, uname.c_str());
+        return 0;
+    }
+
+    *username = NULL;
+    return 1;
+}
+
+long RpcActivateLicense(handle_t IDL_handle, const wchar_t* key) {
+    UNREFERENCED_PARAMETER(IDL_handle);
+    bool success = LicenseManager::GetInstance().ActivateLicense(key);
+    return success ? 0 : 1;
+}
+
+long RpcGetLicenseStatus(handle_t IDL_handle, wchar_t** expirationDate, wchar_t** productName) {
+    UNREFERENCED_PARAMETER(IDL_handle);
+
+    if (LicenseManager::GetInstance().HasLicense()) {
+        std::wstring exp = LicenseManager::GetInstance().GetExpirationDate();
+        std::wstring prod = LicenseManager::GetInstance().GetProductName();
+
+        *expirationDate = (wchar_t*)midl_user_allocate((exp.length() + 1) * sizeof(wchar_t));
+        wcscpy_s(*expirationDate, exp.length() + 1, exp.c_str());
+
+        *productName = (wchar_t*)midl_user_allocate((prod.length() + 1) * sizeof(wchar_t));
+        wcscpy_s(*productName, prod.length() + 1, prod.c_str());
+
+        return 0;
+    }
+
+    *expirationDate = NULL;
+    *productName = NULL;
+    return 1;
+}
+
+long RpcStartScan(handle_t IDL_handle, const wchar_t* path) {
+    UNREFERENCED_PARAMETER(IDL_handle);
+
+    // 11. При отсутствии лицензии блокируем антивирус
+    if (!LicenseManager::GetInstance().HasLicense()) {
+        Log(LogLevel::Error, L"[RPC Server] AntiVirus Scan blocked. No active license.");
+        return 403; 
+    }
+
+    Log(LogLevel::Info, L"[RPC Server] AntiVirus Scan started successfully.");
     return 0;
 }
 

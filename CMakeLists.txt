@@ -41,19 +41,24 @@ set_property(TARGET avz-client PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<C
 # ==================== СЕРВИС ====================
 set(SERVICE_SOURCES
     src/service/service_main.cpp
+    src/service/license_mgr.cpp
     src/service/process_mgr.cpp
+    src/service/http_client.cpp
     src/service/rpc_server.cpp
     "${MIDL_OUT}/service_rpc_s.c"
+    src/service/auth_mgr.cpp
     src/common/logging.cpp
 )
 
 add_executable(avz-service ${SERVICE_SOURCES})
 add_dependencies(avz-service rpc_idl_target)
 set_property(TARGET avz-service PROPERTY WIN32_EXECUTABLE OFF)
-target_link_libraries(avz-service PRIVATE Advapi32.lib Wtsapi32.lib Userenv.lib Rpcrt4.lib)
+target_link_libraries(avz-service PRIVATE Advapi32.lib Wtsapi32.lib Userenv.lib Rpcrt4.lib Winhttp.lib Iphlpapi.lib)
 set_property(TARGET avz-service PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 if(MSVC)
     target_compile_options(avz-client PRIVATE /W4 /utf-8)
     target_compile_options(avz-service PRIVATE /W4 /utf-8)
 endif()
+
+# admin - P@ssw0rd 225H-GGMS-UUHG-W2RT-COWA

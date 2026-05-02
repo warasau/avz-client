@@ -4,8 +4,29 @@
 ]
 interface service_rpc
 {
+    // Системные
     long RpcStopService();
     long RpcRequestClientLaunch(unsigned long sessionId, boolean hidden);
+
+    // 10.b Вход и выход
+    long RpcLogin([in, string] const wchar_t* username, [in, string] const wchar_t* password);
+    long RpcLogout();
+
+    // 10.a Получение информации об аутентифицированном пользователе
+    long RpcGetAuthStatus([out, string] wchar_t** username);
+
+    // 10.d Активация продукта
+    long RpcActivateLicense([in, string] const wchar_t* key);
+
+    // 10.c Получение информации об активной лицензии
+    long RpcGetLicenseStatus(
+        [out, string] wchar_t** expirationDate,
+        [out, string] wchar_t** productName
+    );
+
+    // 11. Функционал антивируса (пример)
+
+    long RpcStartScan([in, string] const wchar_t* path);
 }
 
 // cd idl
