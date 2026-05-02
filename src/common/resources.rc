@@ -2,7 +2,7 @@
 #include <windows.h>
 
 // 1. иконка в трее
-IDI_APP_ICON ICON "..\\assets\\app1.ico"
+IDI_APP_ICON ICON "app1.ico"
 
 // 3. контекстное меню
 IDR_TRAY_MENU MENU
