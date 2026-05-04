@@ -60,5 +60,3 @@ if(MSVC)
     target_compile_options(avz-client PRIVATE /W4 /utf-8)
     target_compile_options(avz-service PRIVATE /W4 /utf-8)
 endif()
-
-# admin - P@ssw0rd 225H-GGMS-UUHG-W2RT-COWA
