@@ -67,7 +67,7 @@ bool LicenseManager::FetchLicenseStatus() {
         return false;
     }
 
-    HttpClient client(Config::API_HOST, Config::API_PORT);
+    HttpClient client(Config::GetApiHost(), Config::GetApiPort());
     std::wstring jsonBody = L"{\"code\":\"" + codeToCheck + L"\",\"macAddress\":\"" + GetMacAddress() + L"\"}";
 
     HttpResponse response = client.PostJson(L"/api/client/licenses/check", jsonBody, token);
@@ -101,7 +101,7 @@ bool LicenseManager::ActivateLicense(const std::wstring& key) {
     std::wstring token = AuthManager::GetInstance().GetAccessToken();
     if (token.empty()) return false;
 
-    HttpClient client(Config::API_HOST, Config::API_PORT);
+    HttpClient client(Config::GetApiHost(), Config::GetApiPort());
     std::wstring jsonBody = L"{\"code\":\"" + key + L"\",\"deviceName\":\"" + GetHostName() + L"\",\"macAddress\":\"" + GetMacAddress() + L"\"}";
 
     Log(LogLevel::Info, L"[LicenseMgr] Sending Activation Request:");

@@ -180,6 +180,46 @@ long SendScanRequest(const std::wstring& path) {
     return response;
 }
 
+long SendSetServerConfig(const std::wstring& host, int port) {
+    RPC_STATUS status;
+    RPC_WSTR szStringBinding = NULL;
+    status = RpcStringBindingComposeW(NULL, (RPC_WSTR)L"ncalrpc", NULL, (RPC_WSTR)L"avz_alpc_port", NULL, &szStringBinding);
+    if (status != RPC_S_OK) return -1;
+    status = RpcBindingFromStringBindingW(szStringBinding, &service_rpc_v1_0_c_ifspec);
+    RpcStringFreeW(&szStringBinding);
+
+    long response = -1;
+    RpcTryExcept{ response = RpcSetServerConfig(service_rpc_v1_0_c_ifspec, host.c_str(), port); } RpcExcept(1) { response = -1; } RpcEndExcept
+        RpcBindingFree(&service_rpc_v1_0_c_ifspec);
+    return response;
+}
+
+bool SendGetServerConfig(std::wstring& host, int& port) {
+    RPC_STATUS status;
+    RPC_WSTR szStringBinding = NULL;
+    status = RpcStringBindingComposeW(NULL, (RPC_WSTR)L"ncalrpc", NULL, (RPC_WSTR)L"avz_alpc_port", NULL, &szStringBinding);
+    if (status != RPC_S_OK) return false;
+    status = RpcBindingFromStringBindingW(szStringBinding, &service_rpc_v1_0_c_ifspec);
+    RpcStringFreeW(&szStringBinding);
+
+    long response = 1;
+    wchar_t* pHost = NULL;
+    int pPort = 0;
+
+    RpcTryExcept{
+        response = RpcGetServerConfig(service_rpc_v1_0_c_ifspec, &pHost, &pPort);
+    } RpcExcept(1) { response = 1; } RpcEndExcept
+
+        RpcBindingFree(&service_rpc_v1_0_c_ifspec);
+
+    if (response == 0 && pHost != NULL) {
+        host = pHost;
+        port = pPort;
+        midl_user_free(pHost);
+        return true;
+    }
+    return false;
+}
 
 void* __RPC_USER midl_user_allocate(size_t size) { return malloc(size); }
 void __RPC_USER midl_user_free(void* p) { free(p); }

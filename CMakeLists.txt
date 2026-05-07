@@ -28,6 +28,7 @@ set(CLIENT_SOURCES
     src/client/ui.cpp
     src/client/rpc_client.cpp
     "${MIDL_OUT}/service_rpc_c.c"
+    src/common/config.cpp
     src/common/logging.cpp
     src/common/resources.rc
 )
@@ -47,6 +48,7 @@ set(SERVICE_SOURCES
     src/service/rpc_server.cpp
     "${MIDL_OUT}/service_rpc_s.c"
     src/service/auth_mgr.cpp
+    src/common/config.cpp
     src/common/logging.cpp
 )
 

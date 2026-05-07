@@ -19,7 +19,7 @@ AuthManager::~AuthManager() {
 }
 
 bool AuthManager::Login(const std::wstring& username, const std::wstring& password) {
-    HttpClient client(Config::API_HOST, Config::API_PORT);
+    HttpClient client(Config::GetApiHost(), Config::GetApiPort());
 
     std::wstring jsonBody = L"{\"username\":\"" + username + L"\",\"password\":\"" + password + L"\"}";
 
@@ -110,7 +110,7 @@ void AuthManager::PerformTokenRefresh() {
     }
     if (refToken.empty()) return;
 
-    HttpClient client(Config::API_HOST, Config::API_PORT);
+    HttpClient client(Config::GetApiHost(), Config::GetApiPort());
     std::wstring jsonBody = L"{\"refreshToken\":\"" + refToken + L"\"}";
 
     Log(LogLevel::Info, L"[AuthMgr] Background Token Refresh initiated...");

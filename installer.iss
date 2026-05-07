@@ -34,3 +34,4 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM avz-service.exe"; Flags: run
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
 Type: filesandordirs; Name: "{commonappdata}\AVZ Protection"
+

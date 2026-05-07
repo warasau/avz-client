@@ -4,6 +4,7 @@
 #include "service_rpc.h" 
 #include "license_mgr.h"
 #include "logging.h"
+#include "config.h"
 #include "process_mgr.h"
 #include "auth_mgr.h"
 
@@ -44,7 +45,6 @@ long RpcStopService(handle_t IDL_handle) {
     }
 }
 
-
 long RpcRequestClientLaunch(handle_t IDL_handle, unsigned long sessionId, boolean hidden) {
     UNREFERENCED_PARAMETER(IDL_handle);
     LaunchClientInSession(sessionId, hidden == TRUE);
@@ -60,6 +60,25 @@ long RpcLogin(handle_t IDL_handle, const wchar_t* username, const wchar_t* passw
 long RpcLogout(handle_t IDL_handle) {
     UNREFERENCED_PARAMETER(IDL_handle);
     AuthManager::GetInstance().Logout();
+    return 0;
+}
+
+long RpcSetServerConfig(handle_t IDL_handle, const wchar_t* host, int port) {
+    UNREFERENCED_PARAMETER(IDL_handle);
+    if (IsCallerAdmin()) {
+        Config::SetApiConfig(host, port);
+        return 0; // Успех
+    }
+    return 5; // Отказано в доступе (Нужен админ)
+}
+
+long RpcGetServerConfig(handle_t IDL_handle, wchar_t** host, int* port) {
+    UNREFERENCED_PARAMETER(IDL_handle);
+    std::wstring currHost = Config::GetApiHost();
+    *port = Config::GetApiPort();
+
+    *host = (wchar_t*)midl_user_allocate((currHost.length() + 1) * sizeof(wchar_t));
+    wcscpy_s(*host, currHost.length() + 1, currHost.c_str());
     return 0;
 }
 

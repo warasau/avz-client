@@ -57,7 +57,7 @@ void CreateControls(HWND hwnd) {
     HFONT hFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
 
     // Топ панель: Юзер слева, Логаут справа
-    hLblUser = CreateWindowW(L"STATIC", L"User: Not Authenticated", WS_VISIBLE | WS_CHILD, 15, 14, 280, 20, hwnd, NULL, NULL, NULL);
+    hLblUser = CreateWindowW(L"STATIC", L"User: Not Authenticated", WS_VISIBLE | WS_CHILD, 15, 14, 355, 20, hwnd, NULL, NULL, NULL);
     hBtnLogout = CreateWindowW(L"BUTTON", L"Logout", WS_CHILD, 300, 10, 70, 25, hwnd, (HMENU)IDC_BTN_LOGOUT, NULL, NULL);
 
     // Блок статуса (цветной)
@@ -160,6 +160,81 @@ void UpdateUIState() {
     wasAuthenticated = isAuthenticated;
 }
 
+#define IDC_SET_HOST 4001
+#define IDC_SET_PORT 4002
+#define IDC_SET_SAVE 4003
+
+LRESULT CALLBACK SettingsWindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+    static HWND hEditHost, hEditPort;
+
+    switch (uMsg) {
+    case WM_CREATE: {
+        HFONT hFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+        CreateWindowW(L"STATIC", L"API Host (IP/Domain):", WS_CHILD | WS_VISIBLE, 10, 10, 200, 20, hwnd, NULL, NULL, NULL);
+        hEditHost = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, 10, 30, 200, 20, hwnd, (HMENU)IDC_SET_HOST, NULL, NULL);
+
+        CreateWindowW(L"STATIC", L"API Port:", WS_CHILD | WS_VISIBLE, 220, 10, 60, 20, hwnd, NULL, NULL, NULL);
+        hEditPort = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_NUMBER, 220, 30, 60, 20, hwnd, (HMENU)IDC_SET_PORT, NULL, NULL);
+
+        HWND hBtn = CreateWindowW(L"BUTTON", L"Save Configuration", WS_CHILD | WS_VISIBLE, 10, 60, 270, 30, hwnd, (HMENU)IDC_SET_SAVE, NULL, NULL);
+
+        SendMessage(hEditHost, WM_SETFONT, (WPARAM)hFont, TRUE);
+        SendMessage(hEditPort, WM_SETFONT, (WPARAM)hFont, TRUE);
+        SendMessage(hBtn, WM_SETFONT, (WPARAM)hFont, TRUE);
+
+        std::wstring currHost; int currPort = 0;
+        if (SendGetServerConfig(currHost, currPort)) {
+            SetWindowTextW(hEditHost, currHost.c_str());
+            SetWindowTextW(hEditPort, std::to_wstring(currPort).c_str());
+        }
+        break;
+    }
+    case WM_COMMAND:
+        if (LOWORD(wParam) == IDC_SET_SAVE) {
+            wchar_t host[256], port[256];
+            GetWindowTextW(hEditHost, host, 256);
+            GetWindowTextW(hEditPort, port, 256);
+            int iPort = _wtoi(port);
+
+            long status = SendSetServerConfig(host, iPort);
+
+            if (status == 5) {
+                std::vector<wchar_t> exePath(MAX_PATH);
+                GetModuleFileNameW(NULL, exePath.data(), MAX_PATH);
+
+                std::wstring params = L"--set-config \"" + std::wstring(host) + L"\" " + std::to_wstring(iPort);
+
+                SHELLEXECUTEINFOW sei = { sizeof(sei) };
+                sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+                sei.hwnd = hwnd;
+                sei.lpVerb = L"runas";
+                sei.lpFile = exePath.data();
+                sei.lpParameters = params.c_str();
+                sei.nShow = SW_HIDE;
+
+                if (ShellExecuteExW(&sei)) {
+                    WaitForSingleObject(sei.hProcess, INFINITE);
+                    DWORD exitCode = 0;
+                    GetExitCodeProcess(sei.hProcess, &exitCode);
+                    CloseHandle(sei.hProcess);
+                    if (exitCode == 0) status = 0;
+                }
+            }
+
+            if (status == 0) {
+                MessageBoxW(hwnd, L"Configuration saved successfully.", L"Success", MB_OK | MB_ICONINFORMATION);
+                DestroyWindow(hwnd);
+            } else {
+                MessageBoxW(hwnd, L"Failed to save configuration or cancelled.", L"Error", MB_OK | MB_ICONERROR);
+            }
+        }
+        break;
+    case WM_CLOSE: DestroyWindow(hwnd); break;
+    default: return DefWindowProcW(hwnd, uMsg, wParam, lParam);
+    }
+    return 0;
+}
+
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
     if (uMsg == uTaskbarRestartMsg) { AddTrayIcon(hwnd); return 0; }
 
@@ -222,6 +297,20 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
             SendLogoutRequest();
             UpdateUIState();
             break;
+        case IDM_FILE_SETTINGS: {
+            WNDCLASSW wc = { 0 };
+            wc.lpfnWndProc = SettingsWindowProc;
+            wc.hInstance = GetModuleHandle(NULL);
+            wc.lpszClassName = L"AVZ_Settings_Class";
+            wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+            RegisterClassW(&wc);
+
+            HWND hSettings = CreateWindowExW(WS_EX_DLGMODALFRAME, L"AVZ_Settings_Class", L"Server Configuration",
+                WS_VISIBLE | WS_SYSMENU | WS_CAPTION,
+                GetSystemMetrics(SM_CXSCREEN) / 2 - 150, GetSystemMetrics(SM_CYSCREEN) / 2 - 75,
+                310, 140, hwnd, NULL, GetModuleHandle(NULL), NULL);
+            break;
+        }
         case IDC_BTN_ACTIVATE: {
             std::vector<wchar_t> key(256);
             GetWindowTextW(hEditKey, key.data(), 256);

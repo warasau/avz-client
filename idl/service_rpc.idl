@@ -8,6 +8,10 @@ interface service_rpc
     long RpcStopService();
     long RpcRequestClientLaunch(unsigned long sessionId, boolean hidden);
 
+    // Динамическая конфигурация сервера
+    long RpcSetServerConfig([in, string] const wchar_t* host, int port);
+    long RpcGetServerConfig([out, string] wchar_t** host, [out] int* port);
+
     // 10.b Вход и выход
     long RpcLogin([in, string] const wchar_t* username, [in, string] const wchar_t* password);
     long RpcLogout();
@@ -31,3 +35,4 @@ interface service_rpc
 
 // cd idl
 // midl /env x64 service_rpc.idl
+// 225H-GGMS-UUHG-W2RT-COWA

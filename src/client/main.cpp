@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <winsvc.h>
+#include <aclapi.h>
 #include <tlhelp32.h>
 #include <shellapi.h> 
 #include <string>
@@ -7,6 +8,41 @@
 #include "rpc_client.h"
 #include "logging.h"
 #include "resource.h"
+
+void ProtectClientProcess() {
+    HANDLE hProcess = GetCurrentProcess();
+    HANDLE hToken = NULL;
+
+    if (OpenProcessToken(hProcess, TOKEN_QUERY, &hToken)) {
+        DWORD len = 0;
+        GetTokenInformation(hToken, TokenUser, NULL, 0, &len);
+        PTOKEN_USER pTokenUser = (PTOKEN_USER)malloc(len);
+
+        if (pTokenUser && GetTokenInformation(hToken, TokenUser, pTokenUser, len, &len)) {
+            PACL pOldDacl = NULL, pNewDacl = NULL;
+            PSECURITY_DESCRIPTOR pSD = NULL;
+
+            if (GetSecurityInfo(hProcess, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &pOldDacl, NULL, &pSD) == ERROR_SUCCESS) {
+                EXPLICIT_ACCESS_W ea = { 0 };
+                ea.grfAccessPermissions = PROCESS_TERMINATE;
+                ea.grfAccessMode = DENY_ACCESS;
+                ea.grfInheritance = NO_INHERITANCE;
+                ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+                ea.Trustee.TrusteeType = TRUSTEE_IS_USER;
+                ea.Trustee.ptstrName = (LPWSTR)pTokenUser->User.Sid;
+
+                if (SetEntriesInAclW(1, &ea, pOldDacl, &pNewDacl) == ERROR_SUCCESS) {
+                    SetSecurityInfo(hProcess, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, pNewDacl, NULL);
+                    LocalFree(pNewDacl);
+                }
+                LocalFree(pSD);
+            }
+        }
+        if (pTokenUser) free(pTokenUser);
+        CloseHandle(hToken);
+    }
+    Log(LogLevel::Info, L"[Client] Process termination protection applied.");
+}
 
 bool IsParentAvzService() {
     DWORD currentPID = GetCurrentProcessId();
@@ -116,6 +152,22 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         else return 1;
     }
 
+    if (cmdLine.find(L"--set-config") != std::wstring::npos) {
+        int argc = 0;
+        LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+        if (argc >= 4) {
+            std::wstring host = argv[2];
+            int port = _wtoi(argv[3]);
+            long status = SendSetServerConfig(host, port);
+            LocalFree(argv);
+            if (status == 0) return 0;
+            else if (status == 5) return 5;
+            else return 1;
+        }
+        if (argv) LocalFree(argv);
+        return 1;
+    }
+
     Log(LogLevel::Info, L"[Client] Starting initialization...");
 
 
@@ -145,6 +197,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         CloseHandle(hMutex);
         return 0;
     }
+    ProtectClientProcess();
 
     bool runHidden = (cmdLine.find(L"--hidden") != std::wstring::npos);
     int exitCode = RunUI(hInstance, nCmdShow, runHidden);
