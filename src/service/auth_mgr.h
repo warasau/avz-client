@@ -11,7 +11,9 @@ public:
     bool Login(const std::wstring& username, const std::wstring& password);
 
     // 3. Выход (удаление токенов)
-    void Logout();
+    void Logout(bool explicitBtn);
+
+    void AutoLogin();
 
     bool IsAuthenticated();
     std::wstring GetUsername();
@@ -33,4 +35,7 @@ private:
     static DWORD WINAPI RefreshThreadProc(LPVOID lpParam);
     void RunRefreshLoop();
     void PerformTokenRefresh();
+
+    void SaveCredentials(const std::wstring& username, const std::wstring& password);
+    void ClearCredentials();
 };

@@ -10,12 +10,22 @@ Compression=lzma
 SolidCompression=yes
 PrivilegesRequired=admin
 
+[Dirs]
+; Создаем папку для логов с правами для всех пользователей
+Name: "{commonappdata}\AVZ Protection\Logs"; Permissions: authusers-modify
+; Создаем папки для баз (Служба работает от SYSTEM, поэтому ей хватит стандартных прав)
+Name: "{commonappdata}\AVZ Protection\Bases\Default"
+Name: "{commonappdata}\AVZ Protection\Bases\Current"
+Name: "{commonappdata}\AVZ Protection\Bases\Backup"
+
 [Files]
+; Исполняемые файлы программы
 Source: "build\Release\avz-client.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\Release\avz-service.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Берем файлы из папки default_bases
+Source: "default_bases\manifest.bin"; DestDir: "{commonappdata}\AVZ Protection\Bases\Default"; Flags: ignoreversion
+Source: "default_bases\data.bin"; DestDir: "{commonappdata}\AVZ Protection\Bases\Default"; Flags: ignoreversion
 
-[Dirs]
-Name: "{commonappdata}\AVZ Protection\Logs"; Permissions: authusers-modify
 
 [Icons]
 Name: "{group}\AVZ Client"; Filename: "{app}\avz-client.exe"
@@ -34,4 +44,3 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM avz-service.exe"; Flags: run
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
 Type: filesandordirs; Name: "{commonappdata}\AVZ Protection"
-

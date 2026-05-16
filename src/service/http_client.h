@@ -25,15 +25,14 @@ public:
 
     // Метод для скачивания бинарных данных (баз)
     HttpRawResponse GetBinary(const std::wstring& path, const std::wstring& bearerToken = L"");
+    // Универсальный метод, возвращающий байты
+    HttpRawResponse SendRequestRaw(const std::wstring& method, const std::wstring& path, const std::string& payloadUtf8, const std::wstring& token);
 
 private:
     HINTERNET hSession;
     HINTERNET hConnect;
     std::wstring hostName;
     INTERNET_PORT hostPort;
-
-    // Универсальный метод, возвращающий байты
-    HttpRawResponse SendRequestRaw(const std::wstring& method, const std::wstring& path, const std::string& payloadUtf8, const std::wstring& token);
 };
 
 std::wstring ExtractJsonValue(const std::wstring& json, const std::wstring& key);

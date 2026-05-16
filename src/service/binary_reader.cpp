@@ -42,6 +42,15 @@ std::wstring BinaryReader::ReadString() {
     return wStr;
 }
 
+std::string BinaryReader::ReadStringUtf8() {
+    uint16_t length = ReadUInt16();
+    if (length == 0) return "";
+    if (pos + length > data.size()) throw std::out_of_range("EOF");
+    std::string utf8Str((char*)data.data() + pos, length);
+    pos += length;
+    return utf8Str;
+}
+
 std::vector<uint8_t> BinaryReader::ReadByteArrayWithLength() {
     uint16_t length = ReadUInt16();
     return ReadRawBytes(length);

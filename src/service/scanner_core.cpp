@@ -4,9 +4,10 @@
 #include "http_client.h"
 #include "config.h"
 #include "logging.h"
+#include "auth_mgr.h"
 #include <bcrypt.h>
 #include <time.h>           
-
+#include <shlobj.h>
 #pragma comment(lib, "bcrypt.lib")
 
 #ifndef NT_SUCCESS
@@ -27,18 +28,275 @@ ScannerCore::ScannerCore() {
 
 ScannerCore::~ScannerCore() {}
 
-bool ScannerCore::LoadDatabases(const std::vector<AvRecord>& records, const std::wstring& releaseDate) {
-    signatureDb.clear();
-    for (const auto& record : records) {
-        // Заполняем красно-черное дерево (std::map)
-        signatureDb[record.Prefix].push_back(record);
+std::wstring ScannerCore::GetBasesDirPath(const std::wstring& subDir) {
+    wchar_t appDataPath[MAX_PATH];
+    SHGetFolderPathW(NULL, CSIDL_COMMON_APPDATA, NULL, 0, appDataPath);
+    std::wstring baseDir = std::wstring(appDataPath) + L"\\AVZ Protection\\Bases";
+    CreateDirectoryW((std::wstring(appDataPath) + L"\\AVZ Protection").c_str(), NULL);
+    CreateDirectoryW(baseDir.c_str(), NULL);
+    std::wstring targetDir = baseDir + L"\\" + subDir;
+    CreateDirectoryW(targetDir.c_str(), NULL);
+    return targetDir;
+}
+
+std::vector<uint8_t> ScannerCore::ReadFileBytes(const std::wstring& filePath) {
+    HANDLE hFile = CreateFileW(filePath.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (hFile == INVALID_HANDLE_VALUE) return {};
+    LARGE_INTEGER size; GetFileSizeEx(hFile, &size);
+    std::vector<uint8_t> buffer(size.QuadPart);
+    DWORD bytesRead;
+    ReadFile(hFile, buffer.data(), (DWORD)size.QuadPart, &bytesRead, NULL);
+    CloseHandle(hFile);
+    return buffer;
+}
+
+void ScannerCore::SaveToFolder(const std::vector<uint8_t>& manifest, const std::vector<uint8_t>& data, const std::wstring& subDir) {
+    std::wstring mPath = GetBasesDirPath(subDir) + L"\\manifest.bin";
+    std::wstring dPath = GetBasesDirPath(subDir) + L"\\data.bin";
+
+    HANDLE hM = CreateFileW(mPath.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (hM != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(hM, manifest.data(), (DWORD)manifest.size(), &w, NULL); CloseHandle(hM); }
+
+    HANDLE hD = CreateFileW(dPath.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (hD != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(hD, data.data(), (DWORD)data.size(), &w, NULL); CloseHandle(hD); }
+}
+
+void ScannerCore::CopyFolderContents(const std::wstring& src, const std::wstring& dst) {
+    CopyFileW((src + L"\\manifest.bin").c_str(), (dst + L"\\manifest.bin").c_str(), FALSE);
+    CopyFileW((src + L"\\data.bin").c_str(), (dst + L"\\data.bin").c_str(), FALSE);
+}
+
+bool ScannerCore::LoadFromFolder(const std::wstring& subDir) {
+    std::wstring dir = GetBasesDirPath(subDir);
+    auto manifestBin = ReadFileBytes(dir + L"\\manifest.bin");
+    auto dataBin = ReadFileBytes(dir + L"\\data.bin");
+    if (manifestBin.empty() || dataBin.empty()) return false;
+    return ParseAndLoad(manifestBin, dataBin, false); // false = Очистить память перед загрузкой
+}
+
+// 3, 5, 6: Загрузка баз при старте службы (с системой фоллбэков)
+void ScannerCore::InitializeFromDisk() {
+    Log(LogLevel::Info, L"[Scanner] Trying to load databases from 'Current'...");
+    if (!LoadFromFolder(L"Current")) {
+        Log(LogLevel::Error, L"[Scanner] Current DB is corrupted or missing! Reverting to 'Backup'...");
+        CopyFolderContents(GetBasesDirPath(L"Backup"), GetBasesDirPath(L"Current"));
+
+        if (!LoadFromFolder(L"Current")) {
+            Log(LogLevel::Error, L"[Scanner] Backup DB is corrupted! Loading 'Default' databases...");
+            CopyFolderContents(GetBasesDirPath(L"Default"), GetBasesDirPath(L"Current"));
+
+            if (!LoadFromFolder(L"Current")) {
+                Log(LogLevel::Error, L"[Scanner] CRITICAL: Default databases are missing! Protection disabled.");
+
+                // Бонус Требование 5: Принудительное обновление по сети
+                std::wstring token = AuthManager::GetInstance().GetAccessToken();
+                if (!token.empty()) {
+                    Log(LogLevel::Info, L"[Scanner] Network available. Forcing emergency update...");
+                    UpdateDatabases(token);
+                }
+            }
+        }
     }
-    dbReleaseDate = releaseDate;
+}
 
-    BuildAhoCorasickAutomaton();
+// ======================== ПАРСЕР И ПРОВЕРКА ЭЦП ========================
+static std::string BytesToHex(const std::vector<uint8_t>& bytes) {
+    std::string res; char buf[3];
+    for (auto b : bytes) { sprintf_s(buf, "%02x", b); res += buf; }
+    return res;
+}
 
-    Log(LogLevel::Info, L"[Scanner] Database loaded. Records: " + std::to_wstring(records.size()));
-    return true;
+std::string formatIsoDate(int64_t epochMillis) {
+    time_t sec = epochMillis / 1000;
+    int ms = epochMillis % 1000;
+    tm bt; gmtime_s(&bt, &sec);
+    char buf[64];
+    if (ms > 0) sprintf_s(buf, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", bt.tm_year + 1900, bt.tm_mon + 1, bt.tm_mday, bt.tm_hour, bt.tm_min, bt.tm_sec, ms);
+    else sprintf_s(buf, "%04d-%02d-%02dT%02d:%02d:%02dZ", bt.tm_year + 1900, bt.tm_mon + 1, bt.tm_mday, bt.tm_hour, bt.tm_min, bt.tm_sec);
+    return std::string(buf);
+}
+
+std::string formatUUID(const std::vector<uint8_t>& b) {
+    char buf[37];
+    sprintf_s(buf, "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);
+    return std::string(buf);
+}
+
+// Генератор Каноничного JSON (Строго как в Java)
+std::string ScannerCore::BuildCanonicalJson(const std::string& fileType, const std::string& firstBytesHex, const std::string& id, int64_t offsetEnd, int64_t offsetStart, const std::string& remainderHashHex, uint32_t remainderLength, const std::string& status, const std::string& threatName, const std::string& updatedAt) {
+    char buf[2048];
+    sprintf_s(buf, "{\"fileType\":\"%s\",\"firstBytesHex\":\"%s\",\"id\":\"%s\",\"offsetEnd\":%lld,\"offsetStart\":%lld,\"remainderHashHex\":\"%s\",\"remainderLength\":%u,\"status\":\"%s\",\"threatName\":\"%s\",\"updatedAt\":\"%s\"}",
+        fileType.c_str(), firstBytesHex.c_str(), id.c_str(), offsetEnd, offsetStart, remainderHashHex.c_str(), remainderLength, status.c_str(), threatName.c_str(), updatedAt.c_str());
+    return std::string(buf);
+}
+
+ObjectType ParseFileType(const std::wstring& typeStr) {
+    if (typeStr == L"PE32" || typeStr == L"PE") return ObjectType::PE_FILE;
+    if (typeStr == L"BASH") return ObjectType::BASH_SCRIPT;
+    return ObjectType::BIN_GENERIC;
+}
+
+// Парсер (Обязательное Требование 4, 7)
+bool ScannerCore::ParseAndLoad(const std::vector<uint8_t>& manifestBin, const std::vector<uint8_t>& dataBin, bool append) {
+    try {
+        BinaryReader mReader(manifestBin);
+        mReader.ReadString(); mReader.ReadUInt16(); mReader.ReadUInt8();
+        uint64_t timestamp = mReader.ReadInt64();
+        mReader.ReadInt64();
+        uint32_t sigCount = mReader.ReadUInt32();
+        std::vector<uint8_t> expectedDataHash = mReader.ReadRawBytes(32);
+
+        struct Meta { std::string uuidStr; std::string statusStr; std::string updatedStr; std::vector<uint8_t> sigBytes; };
+        std::vector<Meta> metas;
+
+        for (uint32_t i = 0; i < sigCount; i++) {
+            Meta m;
+            m.uuidStr = formatUUID(mReader.ReadRawBytes(16));
+            m.statusStr = (mReader.ReadUInt8() == 1) ? "ACTUAL" : "DELETED";
+            m.updatedStr = formatIsoDate(mReader.ReadInt64());
+            mReader.ReadUInt32(); mReader.ReadUInt32(); // Offset, Length
+            m.sigBytes = mReader.ReadRawBytes(mReader.ReadUInt32());
+            metas.push_back(m);
+        }
+
+        size_t unsignedDataSize = mReader.GetPosition();
+        std::vector<uint8_t> manifestSignature = mReader.ReadRawBytes(mReader.ReadUInt32());
+
+        // 4. Проверка ЭЦП Манифеста
+        if (!CryptoUtils::VerifyRSASignature(manifestBin.data(), unsignedDataSize, manifestSignature, Config::AV_PUB_CERT_PEM)) {
+            Log(LogLevel::Error, L"[Scanner] Manifest Signature INVALID! Rejecting package.");
+            return false;
+        }
+
+        if (expectedDataHash != CalculateSHA256(dataBin.data(), dataBin.size())) {
+            Log(LogLevel::Error, L"[Scanner] data.bin hash mismatch! File corrupted.");
+            return false;
+        }
+
+        time_t sec = timestamp / 1000; tm bt; localtime_s(&bt, &sec); wchar_t dateBuf[64];
+        wcsftime(dateBuf, sizeof(dateBuf), L"%Y-%m-%d %H:%M:%S", &bt);
+        std::wstring releaseDate(dateBuf);
+
+        BinaryReader dReader(dataBin);
+        dReader.ReadString(); dReader.ReadUInt16();
+        uint32_t dataSigCount = dReader.ReadUInt32();
+
+        if (!append) signatureDb.clear();
+        std::vector<AvRecord> newRecords;
+        std::vector<std::string> failedIds; // Бонус 6: Список "битых" сигнатур
+
+        for (uint32_t i = 0; i < dataSigCount; i++) {
+            std::string threatNameUtf8 = dReader.ReadStringUtf8();
+            std::vector<uint8_t> prefixBytes = dReader.ReadByteArrayWithLength();
+            std::vector<uint8_t> hashBytes = dReader.ReadByteArrayWithLength();
+            uint32_t length = dReader.ReadUInt32();
+            std::string typeStrUtf8 = dReader.ReadStringUtf8();
+            uint64_t offsetBegin = dReader.ReadInt64();
+            uint64_t offsetEnd = dReader.ReadInt64();
+
+            if (i < metas.size()) {
+                // 7. Проверка ЭЦП индивидуальной записи
+                std::string canonicalJson = BuildCanonicalJson(typeStrUtf8, BytesToHex(prefixBytes), metas[i].uuidStr,
+                    offsetEnd, offsetBegin, BytesToHex(hashBytes), length,
+                    metas[i].statusStr, threatNameUtf8, metas[i].updatedStr);
+
+                if (!CryptoUtils::VerifyRSASignature((uint8_t*)canonicalJson.data(), canonicalJson.size(), metas[i].sigBytes, Config::AV_PUB_CERT_PEM)) {
+                    Log(LogLevel::Error, L"[Scanner] Record Signature INVALID! Skipping Threat: " + std::wstring(threatNameUtf8.begin(), threatNameUtf8.end()));
+                    failedIds.push_back(metas[i].uuidStr);
+                    continue; // Пропускаем битую запись
+                }
+
+                AvRecord record;
+                record.ThreatName = std::wstring(threatNameUtf8.begin(), threatNameUtf8.end());
+                record.Prefix = 0;
+                size_t copyLen = prefixBytes.size() < 8 ? prefixBytes.size() : 8;
+                if (copyLen > 0) memcpy(&record.Prefix, prefixBytes.data(), copyLen);
+                record.Hash = hashBytes;
+                record.Length = length;
+                record.Type = ParseFileType(std::wstring(typeStrUtf8.begin(), typeStrUtf8.end()));
+                record.OffsetBegin = offsetBegin;
+                record.OffsetEnd = offsetEnd;
+                newRecords.push_back(record);
+            }
+        }
+
+        for (const auto& record : newRecords) signatureDb[record.Prefix].push_back(record);
+        dbReleaseDate = releaseDate;
+        BuildAhoCorasickAutomaton();
+
+        Log(LogLevel::Info, L"[Scanner] Database parsed. Valid records loaded: " + std::to_wstring(newRecords.size()));
+
+        // Бонус 6: Если были битые записи, запрашиваем их с сервера!
+        if (!failedIds.empty()) {
+            RequestSignaturesByIds(failedIds);
+        }
+        return true;
+
+    }
+    catch (...) {
+        return false;
+    }
+}
+
+// Запрос пропущенных записей (Бонус Требование 6)
+void ScannerCore::RequestSignaturesByIds(const std::vector<std::string>& failedIds) {
+    std::wstring token = AuthManager::GetInstance().GetAccessToken();
+    if (token.empty()) return;
+
+    std::string jsonBody = "{\"ids\":[";
+    for (size_t i = 0; i < failedIds.size(); i++) {
+        jsonBody += "\"" + failedIds[i] + "\"";
+        if (i < failedIds.size() - 1) jsonBody += ",";
+    }
+    jsonBody += "]}";
+
+    Log(LogLevel::Info, L"[Scanner] Requesting " + std::to_wstring(failedIds.size()) + L" missing/corrupted signatures from server...");
+
+    HttpClient client(Config::GetApiHost(), Config::GetApiPort());
+    HttpRawResponse response = client.SendRequestRaw(L"POST", L"/api/client/binary-signatures/by-ids", jsonBody, token);
+
+    if (response.statusCode == 200) {
+        auto manifestBin = ExtractMultipartFile(response.body, "manifest.bin");
+        auto dataBin = ExtractMultipartFile(response.body, "data.bin");
+        // Вызываем ParseAndLoad с флагом append = true (добавляем в текущую базу)
+        ParseAndLoad(manifestBin, dataBin, true);
+    }
+}
+
+// Обновление и Резервное копирование (Бонус 2, 3, 4)
+bool ScannerCore::UpdateDatabases(const std::wstring& accessToken) {
+    Log(LogLevel::Info, L"[Scanner] Downloading antivirus databases...");
+
+    HttpClient client(Config::GetApiHost(), Config::GetApiPort());
+    HttpRawResponse response = client.GetBinary(L"/api/client/binary-signatures/full", accessToken);
+
+    if (response.statusCode != 200 || response.body.empty()) {
+        Log(LogLevel::Error, L"[Scanner] Failed to download databases. HTTP " + std::to_wstring(response.statusCode));
+        return false;
+    }
+
+    auto manifestData = ExtractMultipartFile(response.body, "manifest.bin");
+    auto signaturesData = ExtractMultipartFile(response.body, "data.bin");
+
+    // Бонус 2: Выполняем резервное копирование ТЕКУЩЕЙ базы перед сохранением новой
+    Log(LogLevel::Info, L"[Scanner] Backing up current database...");
+    CopyFolderContents(GetBasesDirPath(L"Current"), GetBasesDirPath(L"Backup"));
+
+    // Бонус 3: Загружаем новые базы
+    Log(LogLevel::Info, L"[Scanner] Applying new update...");
+    if (ParseAndLoad(manifestData, signaturesData, false)) {
+        // Если обновление в памяти прошло успешно, сохраняем на диск в Current
+        SaveToFolder(manifestData, signaturesData, L"Current");
+        Log(LogLevel::Info, L"[Scanner] Update successful and saved to disk.");
+        return true;
+    }
+    else {
+        // Бонус 4: Откат обновления
+        Log(LogLevel::Error, L"[Scanner] Update parsing failed! Rolling back to backup...");
+        InitializeFromDisk(); // Функция сама поднимет Backup, так как Current еще не перезаписан
+        return false;
+    }
 }
 
 size_t ScannerCore::GetRecordCount() const {
@@ -103,128 +361,6 @@ std::vector<uint8_t> ScannerCore::CalculateSHA256(const uint8_t* data, size_t si
     return hash;
 }
 
-ObjectType ParseFileType(const std::wstring& typeStr) {
-    if (typeStr == L"PE32" || typeStr == L"PE") return ObjectType::PE_FILE;
-    if (typeStr == L"ELF") return ObjectType::ELF_FILE;
-    if (typeStr == L"PDF") return ObjectType::PDF_DOCUMENT;
-    if (typeStr == L"ZIP") return ObjectType::ZIP_ARCHIVE;
-    if (typeStr == L"BASH") return ObjectType::BASH_SCRIPT;
-    if (typeStr == L"BIN") return ObjectType::BIN_GENERIC;
-    return ObjectType::UNKNOWN;
-}
-
-bool ScannerCore::ParseAndLoad(const std::vector<uint8_t>& manifestBin, const std::vector<uint8_t>& dataBin) {
-    try {
-        Log(LogLevel::Info, L"[Scanner] Starting database verification & parsing...");
-
-        BinaryReader mReader(manifestBin);
-
-        // 1. Читаем манифест последовательно
-        mReader.ReadString(); // manifestMagic
-        mReader.ReadUInt16(); // FORMAT_VERSION
-        mReader.ReadUInt8();  // exportType
-        uint64_t timestamp = mReader.ReadInt64();
-        mReader.ReadInt64();  // sinceEpochMillis
-
-        uint32_t sigCount = mReader.ReadUInt32();
-        std::vector<uint8_t> expectedDataHash = mReader.ReadRawBytes(32);
-
-        // Сохраним ЭЦП каждой отдельной записи (Требование 2.7), чтобы потом привязать их
-        std::vector<std::vector<uint8_t>> individualSignatures;
-
-        for (uint32_t i = 0; i < sigCount; i++) {
-            mReader.ReadRawBytes(16); // UUID
-            mReader.ReadUInt8();      // status
-            mReader.ReadInt64();      // updatedAt
-            mReader.ReadUInt32();     // dataOffset
-            mReader.ReadUInt32();     // dataLength
-
-            uint32_t sigBytesLen = mReader.ReadUInt32();
-            individualSignatures.push_back(mReader.ReadRawBytes(sigBytesLen)); // Сохраняем sigBytes
-        }
-
-        // ВАЖНО: На этой позиции заканчиваются неподписанные данные
-        size_t unsignedDataSize = mReader.GetPosition();
-
-        // Читаем главную подпись манифеста
-        uint32_t manifestSigLength = mReader.ReadUInt32();
-        std::vector<uint8_t> manifestSignature = mReader.ReadRawBytes(manifestSigLength);
-
-        // 2. Проверяем ЭЦП всего файла
-        if (!CryptoUtils::VerifyRSASignature(manifestBin.data(), unsignedDataSize, manifestSignature, Config::AV_PUB_CERT_PEM)) {
-            Log(LogLevel::Error, L"[Scanner] Manifest Digital Signature is INVALID! Aborting.");
-            return false;
-        }
-        Log(LogLevel::Info, L"[Scanner] Manifest Digital Signature verified successfully.");
-
-        // 3. Сверяем хэш data.bin с тем, что был указан в манифесте
-        std::vector<uint8_t> actualDataHash = CryptoUtils::CalculateSHA256(dataBin.data(), dataBin.size());
-        if (expectedDataHash != actualDataHash) {
-            Log(LogLevel::Error, L"[Scanner] data.bin hash mismatch! File corrupted.");
-            return false;
-        }
-
-        // Конвертируем дату выхода баз (из Epoch Millis) для отображения в UI
-        time_t sec = timestamp / 1000;
-        tm bt; localtime_s(&bt, &sec);
-        wchar_t dateBuf[64];
-        wcsftime(dateBuf, sizeof(dateBuf), L"%Y-%m-%d %H:%M:%S", &bt);
-        std::wstring releaseDate(dateBuf);
-
-        // 4. Парсинг data.bin
-        BinaryReader dReader(dataBin);
-        dReader.ReadString(); // dataMagic
-        dReader.ReadUInt16(); // FORMAT_VERSION
-        uint32_t dataSigCount = dReader.ReadUInt32();
-
-        if (sigCount != dataSigCount) {
-            Log(LogLevel::Error, L"[Scanner] Mismatch in signature count between manifest and data.");
-            return false;
-        }
-
-        std::vector<AvRecord> newRecords;
-
-        for (uint32_t i = 0; i < dataSigCount; i++) {
-            AvRecord record;
-            record.ThreatName = dReader.ReadString();
-
-            std::vector<uint8_t> prefixBytes = dReader.ReadByteArrayWithLength();
-            record.Prefix = 0;
-            // Безопасное копирование префикса (макс 8 байт)
-            size_t copyLen = prefixBytes.size() < 8 ? prefixBytes.size() : 8;
-            if (copyLen > 0) {
-                memcpy(&record.Prefix, prefixBytes.data(), copyLen);
-            }
-
-            record.Hash = dReader.ReadByteArrayWithLength();
-            record.Length = dReader.ReadUInt32();
-            record.Type = ParseFileType(dReader.ReadString());
-            record.OffsetBegin = dReader.ReadInt64();
-            record.OffsetEnd = dReader.ReadInt64();
-
-            // Требование 2.7: Привязываем ЭЦП из манифеста к записи
-            if (i < individualSignatures.size()) {
-                record.DigitalSignature = individualSignatures[i];
-            }
-
-            newRecords.push_back(record);
-        }
-
-        // 5. Загружаем всё в красно-черное дерево!
-        return LoadDatabases(newRecords, releaseDate);
-
-    }
-    catch (const std::exception& e) {
-        std::string err(e.what());
-        Log(LogLevel::Error, L"[Scanner] Binary Parsing Exception: " + std::wstring(err.begin(), err.end()));
-        return false;
-    }
-    catch (...) {
-        Log(LogLevel::Error, L"[Scanner] Critical Memory Exception during parsing!");
-        return false;
-    }
-}
-
 static size_t FindInBytes(const std::vector<uint8_t>& data, const std::string& pattern, size_t startPos = 0) {
     if (pattern.empty() || startPos + pattern.size() > data.size()) return std::string::npos;
     for (size_t i = startPos; i <= data.size() - pattern.size(); ++i) {
@@ -249,34 +385,6 @@ std::vector<uint8_t> ScannerCore::ExtractMultipartFile(const std::vector<uint8_t
     if (dataEnd == std::string::npos) dataEnd = payload.size(); // Фолбэк
 
     return std::vector<uint8_t>(payload.begin() + dataStart, payload.begin() + dataEnd);
-}
-
-// Загрузка баз с сервера
-bool ScannerCore::UpdateDatabases(const std::wstring& accessToken) {
-    Log(LogLevel::Info, L"[Scanner] Downloading antivirus databases...");
-
-    HttpClient client(Config::GetApiHost(), Config::GetApiPort());
-    HttpRawResponse response = client.GetBinary(L"/api/client/binary-signatures/full", accessToken);
-
-    if (response.statusCode != 200 || response.body.empty()) {
-        Log(LogLevel::Error, L"[Scanner] Failed to download databases. HTTP " + std::to_wstring(response.statusCode));
-        return false;
-    }
-
-    Log(LogLevel::Info, L"[Scanner] Databases downloaded (" + std::to_wstring(response.body.size()) + L" bytes). Parsing multipart...");
-
-    std::vector<uint8_t> manifestData = ExtractMultipartFile(response.body, "manifest.bin");
-    std::vector<uint8_t> signaturesData = ExtractMultipartFile(response.body, "data.bin");
-
-    if (manifestData.empty() || signaturesData.empty()) {
-        Log(LogLevel::Error, L"[Scanner] Failed to extract files from multipart response.");
-        return false;
-    }
-
-    Log(LogLevel::Info, L"[Scanner] Manifest: " + std::to_wstring(manifestData.size()) + L" bytes. Data: " + std::to_wstring(signaturesData.size()) + L" bytes.");
-
-    // Вызываем написанный ранее парсер
-    return ParseAndLoad(manifestData, signaturesData);
 }
 
 static std::wstring HexToStr(const std::vector<uint8_t>& data) {

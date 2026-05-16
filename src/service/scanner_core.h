@@ -62,10 +62,14 @@ class ScannerCore {
 public:
     static ScannerCore& GetInstance();
 
-    // Загрузка баз (будет вызываться после скачивания)
-    bool LoadDatabases(const std::vector<AvRecord>& records, const std::wstring& releaseDate);
-    bool ParseAndLoad(const std::vector<uint8_t>& manifestBin, const std::vector<uint8_t>& dataBin);
+    // 1. Инициализация дискового хранилища при старте службы
+    void InitializeFromDisk();
+
+    // 2. Скачивание и обновление
     bool UpdateDatabases(const std::wstring& accessToken);
+
+    // Загрузка сырых байт (append = добавить в существующую базу)
+    bool ParseAndLoad(const std::vector<uint8_t>& manifestBin, const std::vector<uint8_t>& dataBin, bool append = false);
 
     // Инфо о базах (для UI)
     size_t GetRecordCount() const;
@@ -92,8 +96,22 @@ private:
     std::vector<ACNode> acTrie;
     void BuildAhoCorasickAutomaton();
 
-    // Вспомогательные функции
+    // Хелперы для Диска и Резервного копирования
+    std::wstring GetBasesDirPath(const std::wstring& subDir);
+    bool LoadFromFolder(const std::wstring& subDir);
+    void SaveToFolder(const std::vector<uint8_t>& manifest, const std::vector<uint8_t>& data, const std::wstring& subDir);
+    void CopyFolderContents(const std::wstring& srcDir, const std::wstring& dstDir);
+    std::vector<uint8_t> ReadFileBytes(const std::wstring& filePath);
+
+    // Хелперы для парсинга и подписи
     ObjectType DetermineFileType(const uint8_t* data, size_t size);
+    std::string ObjectTypeToString(ObjectType type);
     std::vector<uint8_t> ExtractMultipartFile(const std::vector<uint8_t>& payload, const std::string& filename);
     std::vector<uint8_t> CalculateSHA256(const uint8_t* data, size_t size);
+
+    // Генератор каноничного JSON для проверки индивидуальной ЭЦП
+    std::string BuildCanonicalJson(const std::string& fileType, const std::string& firstBytesHex, const std::string& id, int64_t offsetEnd, int64_t offsetStart, const std::string& remainderHashHex, uint32_t remainderLength, const std::string& status, const std::string& threatName, const std::string& updatedAt);
+
+    // Запрос "битых" подписей с сервера
+    void RequestSignaturesByIds(const std::vector<std::string>& failedIds);
 };

@@ -3,6 +3,8 @@
 #include <wtsapi32.h>
 #include <string>
 #include "process_mgr.h"
+#include "scanner_core.h"
+#include "auth_mgr.h"
 #include "rpc_server.h"
 #include "task_mgr.h"
 #include "logging.h"
@@ -47,6 +49,9 @@ void WINAPI ServiceMain(DWORD argc, LPTSTR* argv) {
     Log(LogLevel::Info, L"[Service] Initializing Process Manager and RPC Server...");
     if (InitProcessManager() && StartRpcServer()) {
         Log(LogLevel::Info, L"[Service] Service successfully started. Launching clients in active sessions...");
+        
+        ScannerCore::GetInstance().InitializeFromDisk();
+        AuthManager::GetInstance().AutoLogin();
         TaskManager::GetInstance().Start();
         LaunchInAllActiveSessions();
 

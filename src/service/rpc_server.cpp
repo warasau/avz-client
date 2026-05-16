@@ -61,7 +61,7 @@ long RpcLogin(handle_t IDL_handle, const wchar_t* username, const wchar_t* passw
 
 long RpcLogout(handle_t IDL_handle) {
     UNREFERENCED_PARAMETER(IDL_handle);
-    AuthManager::GetInstance().Logout();
+    AuthManager::GetInstance().Logout(true);
     return 0;
 }
 

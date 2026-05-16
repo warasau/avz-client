@@ -14,7 +14,7 @@ AuthManager::AuthManager() : hRefreshThread(NULL) {
 }
 
 AuthManager::~AuthManager() {
-    Logout();
+    Logout(false);
     CloseHandle(hStopEvent);
 }
 
@@ -34,6 +34,8 @@ bool AuthManager::Login(const std::wstring& username, const std::wstring& passwo
 
         Log(LogLevel::Info, L"[AuthMgr] Login successful. Tokens saved in memory.");
 
+        SaveCredentials(username, password);
+
         if (!hRefreshThread) {
             ResetEvent(hStopEvent);
             hRefreshThread = CreateThread(NULL, 0, RefreshThreadProc, this, 0, NULL);
@@ -52,7 +54,7 @@ bool AuthManager::Login(const std::wstring& username, const std::wstring& passwo
     return false;
 }
 
-void AuthManager::Logout() {
+void AuthManager::Logout(bool explicitBtn = true) {
     std::lock_guard<std::mutex> lock(mtx);
     SetEvent(hStopEvent);
     if (hRefreshThread) {
@@ -66,6 +68,10 @@ void AuthManager::Logout() {
     accessToken.clear();
     refreshToken.clear();
     Log(LogLevel::Info, L"[AuthMgr] Logged out. Tokens cleared.");
+
+    if (explicitBtn) {
+        ClearCredentials();
+    }
 
     // 7. Удаление тикета при выходе из аккаунта
     LicenseManager::GetInstance().ClearLicense();
@@ -125,5 +131,39 @@ void AuthManager::PerformTokenRefresh() {
     else {
         Log(LogLevel::Error, L"[AuthMgr] Failed to refresh tokens. Logging out...");
         Logout();
+    }
+}
+
+void AuthManager::SaveCredentials(const std::wstring& username, const std::wstring& password) {
+    HKEY hKey;
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\AVZ_Service", 0, NULL, REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &hKey, NULL) == ERROR_SUCCESS) {
+        RegSetValueExW(hKey, L"SavedUser", 0, REG_SZ, (const BYTE*)username.c_str(), (username.length() + 1) * sizeof(wchar_t));
+        RegSetValueExW(hKey, L"SavedPass", 0, REG_SZ, (const BYTE*)password.c_str(), (password.length() + 1) * sizeof(wchar_t));
+        RegCloseKey(hKey);
+    }
+}
+
+void AuthManager::ClearCredentials() {
+    HKEY hKey;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\AVZ_Service", 0, KEY_WRITE, &hKey) == ERROR_SUCCESS) {
+        RegDeleteValueW(hKey, L"SavedUser");
+        RegDeleteValueW(hKey, L"SavedPass");
+        RegCloseKey(hKey);
+    }
+}
+
+void AuthManager::AutoLogin() {
+    HKEY hKey;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\AVZ_Service", 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+        wchar_t user[256] = { 0 }, pass[256] = { 0 };
+        DWORD sU = sizeof(user), sP = sizeof(pass);
+
+        if (RegQueryValueExW(hKey, L"SavedUser", NULL, NULL, (LPBYTE)user, &sU) == ERROR_SUCCESS &&
+            RegQueryValueExW(hKey, L"SavedPass", NULL, NULL, (LPBYTE)pass, &sP) == ERROR_SUCCESS) {
+
+            Log(LogLevel::Info, L"[AuthMgr] Found saved credentials. Attempting Auto-Login...");
+            Login(user, pass);
+        }
+        RegCloseKey(hKey);
     }
 }
