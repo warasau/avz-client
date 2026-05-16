@@ -2,7 +2,7 @@
 #include <windows.h>
 
 // 1. иконка в трее
-IDI_APP_ICON ICON "..\\assets\\app1.ico"
+IDI_APP_ICON ICON "app1.ico"
 
 // 3. контекстное меню
 IDR_TRAY_MENU MENU
@@ -20,6 +20,9 @@ IDR_MAIN_MENU MENU
 BEGIN
 	POPUP "File"
 	BEGIN
+		MENUITEM "Scan Schedule", IDM_FILE_SCHEDULE
+		MENUITEM "Monitoring", IDM_FILE_MONITOR
+		MENUITEM "Settings", IDM_FILE_SETTINGS
 		MENUITEM "Exit", IDM_FILE_EXIT
 	END
 END
