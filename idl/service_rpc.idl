@@ -28,9 +28,23 @@ interface service_rpc
         [out, string] wchar_t** productName
     );
 
-    // 11. Функционал антивируса (пример)
+    // 7. Информация об антивирусных базах
+    long RpcGetDatabaseInfo([out] int* recordCount, [out, string] wchar_t** releaseDate);
 
-    long RpcStartScan([in, string] const wchar_t* path);
+    // 6. Операции сканирования
+    long RpcScanFile([in, string] const wchar_t* filePath, [in] boolean useAho, [out, string] wchar_t** threatName);
+    long RpcScanDirectory([in, string] const wchar_t* dirPath, [in] boolean useAho, [out] int* scannedCount, [out] int* infectedCount);
+
+    // Сканирование всех несъемных дисков
+    long RpcScanAllDrives([in] boolean useAho, [out] int* scannedCount, [out] int* infectedCount);
+
+    // 8. Расписание и Мониторинг
+    long RpcSetSchedule([in] int hour, [in] int minute, [in] boolean enabled);
+    long RpcGetSchedule([out] int* hour, [out] int* minute, [out] boolean* enabled);
+
+    long RpcAddMonitorPath([in, string] const wchar_t* path);
+    long RpcClearMonitorPaths();
+    long RpcGetMonitorPaths([out, string] wchar_t** pathsStr);
 }
 
 // cd idl

@@ -1,6 +1,7 @@
 #include "license_mgr.h"
 #include "auth_mgr.h"
 #include "http_client.h"
+#include "scanner_core.h"
 #include "config.h"
 #include "logging.h"
 #include <iphlpapi.h>
@@ -90,6 +91,11 @@ bool LicenseManager::FetchLicenseStatus() {
             ResetEvent(hStopEvent);
             hRefreshThread = CreateThread(NULL, 0, RefreshThreadProc, this, 0, NULL);
         }
+
+        // Требование 1: После успешной активации (или подтверждения лицензии) загружаем базы!
+        Log(LogLevel::Info, L"[LicenseMgr] License is valid. Initiating database update...");
+        ScannerCore::GetInstance().UpdateDatabases(token);
+
         return true;
     }
 

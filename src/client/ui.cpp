@@ -3,8 +3,10 @@
 #include "resource.h"
 #include "logging.h"
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <wincred.h>
 #include <vector>
+#include <thread>
 
 #pragma comment(lib, "Credui.lib")
 #pragma comment(lib, "Advapi32.lib")
@@ -17,6 +19,8 @@ static UINT uTaskbarRestartMsg = 0;
 static HWND hLblUser, hLblLicInfo;
 static HWND hLblUserHint, hLblPassHint, hEditUser, hEditPass, hBtnLogin, hBtnLogout;
 static HWND hLblKey, hEditKey, hBtnActivate, hBtnScan;
+static HWND hBtnScanDir, hLblDbInfo, hBtnScanAll;
+static HWND hChkAho;
 
 static HBRUSH hBrushGreen = NULL;
 static HBRUSH hBrushRed = NULL;
@@ -57,7 +61,7 @@ void CreateControls(HWND hwnd) {
     HFONT hFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
 
     // Топ панель: Юзер слева, Логаут справа
-    hLblUser = CreateWindowW(L"STATIC", L"User: Not Authenticated", WS_VISIBLE | WS_CHILD, 15, 14, 355, 20, hwnd, NULL, NULL, NULL);
+    hLblUser = CreateWindowW(L"STATIC", L"User: Not Authenticated", WS_VISIBLE | WS_CHILD, 15, 14, 280, 20, hwnd, NULL, NULL, NULL);
     hBtnLogout = CreateWindowW(L"BUTTON", L"Logout", WS_CHILD, 300, 10, 70, 25, hwnd, (HMENU)IDC_BTN_LOGOUT, NULL, NULL);
 
     // Блок статуса (цветной)
@@ -75,10 +79,19 @@ void CreateControls(HWND hwnd) {
     hEditKey = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_BORDER | ES_AUTOHSCROLL, 130, 100, 200, 20, hwnd, (HMENU)IDC_EDIT_KEY, NULL, NULL);
     hBtnActivate = CreateWindowW(L"BUTTON", L"Activate", WS_CHILD, 125, 140, 150, 25, hwnd, (HMENU)IDC_BTN_ACTIVATE, NULL, NULL);
 
-    // Блок Антивируса
-    hBtnScan = CreateWindowW(L"BUTTON", L"Start Antivirus Scan", WS_CHILD, 100, 110, 200, 30, hwnd, (HMENU)IDC_BTN_SCAN, NULL, NULL);
+    // Блок Антивируса (пересчитан)
+    hLblDbInfo = CreateWindowW(L"STATIC", L"Databases: Unknown", WS_CHILD | SS_CENTER, 10, 80, 360, 20, hwnd, NULL, NULL, NULL);
 
-    std::vector<HWND> controls = { hLblUser, hLblLicInfo, hLblUserHint, hEditUser, hLblPassHint, hEditPass, hBtnLogin, hBtnLogout, hLblKey, hEditKey, hBtnActivate, hBtnScan };
+    // Кнопки сканирования
+    hBtnScan = CreateWindowW(L"BUTTON", L"Scan File", WS_CHILD, 30, 110, 150, 30, hwnd, (HMENU)IDC_BTN_SCAN, NULL, NULL);
+    hBtnScanDir = CreateWindowW(L"BUTTON", L"Scan Folder", WS_CHILD, 200, 110, 150, 30, hwnd, (HMENU)IDC_BTN_SCAN_DIR, NULL, NULL);
+    hBtnScanAll = CreateWindowW(L"BUTTON", L"Full System Scan", WS_CHILD, 30, 150, 320, 30, hwnd, (HMENU)IDC_BTN_SCAN_ALL, NULL, NULL);
+
+    // Чекбокс движка
+    hChkAho = CreateWindowW(L"BUTTON", L"Use Aho-Corasick Engine (Fast Scan)", WS_CHILD | BS_AUTOCHECKBOX, 30, 190, 320, 20, hwnd, (HMENU)IDC_CHK_AHO, NULL, NULL);
+    SendMessage(hChkAho, BM_SETCHECK, BST_CHECKED, 0); // По умолчанию включен!
+
+    std::vector<HWND> controls = { hLblUser, hLblLicInfo, hLblUserHint, hEditUser, hLblPassHint, hEditPass, hBtnLogin, hBtnLogout, hLblKey, hEditKey, hBtnActivate, hLblDbInfo, hBtnScan, hBtnScanDir, hBtnScanAll, hChkAho };
     for (HWND ctrl : controls) SendMessage(ctrl, WM_SETFONT, (WPARAM)hFont, TRUE);
 }
 
@@ -123,6 +136,10 @@ void UpdateUIState() {
         ShowWindow(hEditKey, SW_HIDE); 
         ShowWindow(hBtnActivate, SW_HIDE);
         ShowWindow(hBtnScan, SW_HIDE);
+        ShowWindow(hLblDbInfo, SW_HIDE);
+        ShowWindow(hBtnScanDir, SW_HIDE);
+        ShowWindow(hBtnScanAll, SW_HIDE);
+        ShowWindow(hChkAho, SW_HIDE);
     } else {
         // 4. Аутентифицирован
         std::wstring expiration, productName;
@@ -137,6 +154,10 @@ void UpdateUIState() {
         ShowWindow(hLblPassHint, SW_HIDE); 
         ShowWindow(hEditPass, SW_HIDE); 
         ShowWindow(hBtnLogin, SW_HIDE);
+        ShowWindow(hLblDbInfo, SW_HIDE);
+        ShowWindow(hBtnScanDir, SW_HIDE);
+        ShowWindow(hBtnScanAll, SW_HIDE);
+        ShowWindow(hChkAho, SW_HIDE);
 
         if (!g_HasLicense) {
             // 5. STATE 2: Auth, but No License
@@ -145,14 +166,25 @@ void UpdateUIState() {
             ShowWindow(hEditKey, SW_SHOW); 
             ShowWindow(hBtnActivate, SW_SHOW);
             ShowWindow(hBtnScan, SW_HIDE);
+            ShowWindow(hLblDbInfo, SW_HIDE);
+            ShowWindow(hBtnScanDir, SW_HIDE);
+            ShowWindow(hBtnScanAll, SW_HIDE);
+            ShowWindow(hChkAho, SW_HIDE);
         } else {
             // 7. STATE 3: Protected
-            std::wstring licText = L"License: Active (Expires: " + expiration + L")";
+            std::wstring licText = L"  License: Active (Expires: " + expiration + L")";
             SetWindowTextW(hLblLicInfo, licText.c_str());
-            ShowWindow(hLblKey, SW_HIDE); 
-            ShowWindow(hEditKey, SW_HIDE); 
-            ShowWindow(hBtnActivate, SW_HIDE);
-            ShowWindow(hBtnScan, SW_SHOW);
+
+            // Требование 1: Показываем инфу о базах
+            int records = 0; std::wstring dbDate;
+            if (GetDatabaseInfo(records, dbDate)) {
+                std::wstring dbText = L"Databases: " + dbDate + L" | Records: " + std::to_wstring(records);
+                SetWindowTextW(hLblDbInfo, dbText.c_str());
+            }
+
+            ShowWindow(hLblKey, SW_HIDE); ShowWindow(hEditKey, SW_HIDE); ShowWindow(hBtnActivate, SW_HIDE);
+            ShowWindow(hLblDbInfo, SW_SHOW); ShowWindow(hBtnScan, SW_SHOW); ShowWindow(hBtnScanDir, SW_SHOW);
+            ShowWindow(hBtnScanAll, SW_SHOW); ShowWindow(hChkAho, SW_SHOW);
         }
     }
 
@@ -163,6 +195,7 @@ void UpdateUIState() {
 #define IDC_SET_HOST 4001
 #define IDC_SET_PORT 4002
 #define IDC_SET_SAVE 4003
+#define IDC_CHK_AHO 2007
 
 LRESULT CALLBACK SettingsWindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
     static HWND hEditHost, hEditPort;
@@ -227,6 +260,170 @@ LRESULT CALLBACK SettingsWindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM 
             } else {
                 MessageBoxW(hwnd, L"Failed to save configuration or cancelled.", L"Error", MB_OK | MB_ICONERROR);
             }
+        }
+        break;
+    case WM_CLOSE: DestroyWindow(hwnd); break;
+    default: return DefWindowProcW(hwnd, uMsg, wParam, lParam);
+    }
+    return 0;
+}
+
+#define IDC_SCHED_HOUR 5001
+#define IDC_SCHED_MIN  5002
+#define IDC_SCHED_EN   5003
+#define IDC_SCHED_SAVE 5004
+
+// Окно Расписания
+LRESULT CALLBACK ScheduleWindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+    static HWND hEditHour, hEditMin, hChkEn;
+    switch (uMsg) {
+    case WM_CREATE: {
+        HFONT hFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+        CreateWindowW(L"STATIC", L"Time (HH:MM):", WS_CHILD | WS_VISIBLE, 10, 10, 100, 20, hwnd, NULL, NULL, NULL);
+        hEditHour = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_NUMBER, 110, 10, 30, 20, hwnd, (HMENU)IDC_SCHED_HOUR, NULL, NULL);
+        CreateWindowW(L"STATIC", L":", WS_CHILD | WS_VISIBLE, 145, 10, 10, 20, hwnd, NULL, NULL, NULL);
+        hEditMin = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_NUMBER, 155, 10, 30, 20, hwnd, (HMENU)IDC_SCHED_MIN, NULL, NULL);
+
+        hChkEn = CreateWindowW(L"BUTTON", L"Enable Daily Scan", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 10, 40, 200, 20, hwnd, (HMENU)IDC_SCHED_EN, NULL, NULL);
+        HWND hBtn = CreateWindowW(L"BUTTON", L"Save Schedule", WS_CHILD | WS_VISIBLE, 10, 70, 180, 30, hwnd, (HMENU)IDC_SCHED_SAVE, NULL, NULL);
+
+        SendMessage(hEditHour, WM_SETFONT, (WPARAM)hFont, TRUE); SendMessage(hEditMin, WM_SETFONT, (WPARAM)hFont, TRUE);
+        SendMessage(hChkEn, WM_SETFONT, (WPARAM)hFont, TRUE); SendMessage(hBtn, WM_SETFONT, (WPARAM)hFont, TRUE);
+
+        // Получаем и красиво форматируем текущее сохраненное время (например 09:05)
+        int h = 0, m = 0; bool en = false;
+        if (SendGetSchedule(h, m, en)) {
+            wchar_t buf[16];
+            swprintf_s(buf, L"%02d", h); SetWindowTextW(hEditHour, buf);
+            swprintf_s(buf, L"%02d", m); SetWindowTextW(hEditMin, buf);
+            SendMessage(hChkEn, BM_SETCHECK, en ? BST_CHECKED : BST_UNCHECKED, 0);
+        }
+        break;
+    }
+    case WM_COMMAND:
+        if (LOWORD(wParam) == IDC_SCHED_SAVE) {
+            wchar_t hr[10], mn[10];
+            GetWindowTextW(hEditHour, hr, 10); GetWindowTextW(hEditMin, mn, 10);
+            bool en = (SendMessage(hChkEn, BM_GETCHECK, 0, 0) == BST_CHECKED);
+
+            long status = SendSetSchedule(_wtoi(hr), _wtoi(mn), en);
+
+            // Если нужен Админ, просим UAC!
+            if (status == 5) {
+                std::vector<wchar_t> exePath(MAX_PATH); GetModuleFileNameW(NULL, exePath.data(), MAX_PATH);
+                std::wstring params = L"--set-schedule " + std::wstring(hr) + L" " + std::wstring(mn) + L" " + (en ? L"1" : L"0");
+                SHELLEXECUTEINFOW sei = { sizeof(sei), 0, hwnd, L"runas", exePath.data(), params.c_str(), NULL, SW_HIDE, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+                sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+
+                if (ShellExecuteExW(&sei)) {
+                    WaitForSingleObject(sei.hProcess, INFINITE);
+                    DWORD exitCode = 1; GetExitCodeProcess(sei.hProcess, &exitCode);
+                    CloseHandle(sei.hProcess);
+                    if (exitCode == 0) status = 0;
+                }
+            }
+
+            if (status == 0) {
+                MessageBoxW(hwnd, L"Schedule saved successfully.", L"Success", MB_OK | MB_ICONINFORMATION);
+                DestroyWindow(hwnd);
+            }
+            else {
+                MessageBoxW(hwnd, L"Access Denied or Canceled.", L"Error", MB_OK | MB_ICONERROR);
+            }
+        }
+        break;
+    case WM_CLOSE: DestroyWindow(hwnd); break;
+    default: return DefWindowProcW(hwnd, uMsg, wParam, lParam);
+    }
+    return 0;
+}
+
+#define IDC_MON_ADD 6001
+#define IDC_MON_CLR 6002
+#define IDC_MON_LIST 6003
+
+LRESULT CALLBACK MonitorWindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+    static HWND hList;
+
+    auto RefreshList = [&]() {
+        SendMessage(hList, LB_RESETCONTENT, 0, 0);
+        std::wstring pathsStr;
+        if (SendGetMonitorPaths(pathsStr)) {
+            size_t pos = 0;
+            while ((pos = pathsStr.find(L"\r\n")) != std::wstring::npos) {
+                std::wstring singlePath = pathsStr.substr(0, pos);
+                SendMessageW(hList, LB_ADDSTRING, 0, (LPARAM)singlePath.c_str());
+                pathsStr.erase(0, pos + 2);
+            }
+        }
+        };
+
+    switch (uMsg) {
+    case WM_CREATE: {
+        HFONT hFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+        CreateWindowW(L"STATIC", L"Monitored Folders (Real-time protection):", WS_CHILD | WS_VISIBLE, 10, 10, 280, 20, hwnd, NULL, NULL, NULL);
+        HWND hAdd = CreateWindowW(L"BUTTON", L"Add Folder...", WS_CHILD | WS_VISIBLE, 10, 35, 120, 30, hwnd, (HMENU)IDC_MON_ADD, NULL, NULL);
+        HWND hClr = CreateWindowW(L"BUTTON", L"Clear All", WS_CHILD | WS_VISIBLE, 140, 35, 120, 30, hwnd, (HMENU)IDC_MON_CLR, NULL, NULL);
+        hList = CreateWindowW(L"LISTBOX", NULL, WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | LBS_NOINTEGRALHEIGHT, 10, 75, 275, 100, hwnd, (HMENU)IDC_MON_LIST, NULL, NULL);
+
+        SendMessage(hAdd, WM_SETFONT, (WPARAM)hFont, TRUE); SendMessage(hClr, WM_SETFONT, (WPARAM)hFont, TRUE); SendMessage(hList, WM_SETFONT, (WPARAM)hFont, TRUE);
+        RefreshList();
+        break;
+    }
+    case WM_COMMAND:
+        if (LOWORD(wParam) == IDC_MON_ADD) {
+            IFileOpenDialog* pfd;
+            if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pfd)))) {
+                DWORD dwOptions; pfd->GetOptions(&dwOptions);
+                pfd->SetOptions(dwOptions | FOS_PICKFOLDERS);
+                if (SUCCEEDED(pfd->Show(hwnd))) {
+                    IShellItem* psi;
+                    if (SUCCEEDED(pfd->GetResult(&psi))) {
+                        PWSTR pszPath;
+                        if (SUCCEEDED(psi->GetDisplayName(SIGDN_FILESYSPATH, &pszPath))) {
+
+                            long status = SendAddMonitorPath(pszPath);
+                            // UAC Запрос
+                            if (status == 5) {
+                                std::vector<wchar_t> exePath(MAX_PATH); GetModuleFileNameW(NULL, exePath.data(), MAX_PATH);
+                                std::wstring params = L"--add-monitor \"" + std::wstring(pszPath) + L"\"";
+                                SHELLEXECUTEINFOW sei = { sizeof(sei), 0, hwnd, L"runas", exePath.data(), params.c_str(), NULL, SW_HIDE, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+                                sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+                                if (ShellExecuteExW(&sei)) {
+                                    WaitForSingleObject(sei.hProcess, INFINITE);
+                                    DWORD exitCode = 1; GetExitCodeProcess(sei.hProcess, &exitCode);
+                                    CloseHandle(sei.hProcess);
+                                    if (exitCode == 0) status = 0;
+                                }
+                            }
+
+                            if (status == 0) { RefreshList(); }
+                            else { MessageBoxW(hwnd, L"Access Denied or Cancelled.", L"Error", MB_OK | MB_ICONERROR); }
+
+                            CoTaskMemFree(pszPath);
+                        }
+                        psi->Release();
+                    }
+                }
+                pfd->Release();
+            }
+        }
+        else if (LOWORD(wParam) == IDC_MON_CLR) {
+            long status = SendClearMonitorPaths();
+            // UAC Запрос
+            if (status == 5) {
+                std::vector<wchar_t> exePath(MAX_PATH); GetModuleFileNameW(NULL, exePath.data(), MAX_PATH);
+                SHELLEXECUTEINFOW sei = { sizeof(sei), 0, hwnd, L"runas", exePath.data(), L"--clear-monitor", NULL, SW_HIDE, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+                sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+                if (ShellExecuteExW(&sei)) {
+                    WaitForSingleObject(sei.hProcess, INFINITE);
+                    DWORD exitCode = 1; GetExitCodeProcess(sei.hProcess, &exitCode);
+                    CloseHandle(sei.hProcess);
+                    if (exitCode == 0) status = 0;
+                }
+            }
+            if (status == 0) { RefreshList(); }
+            else { MessageBoxW(hwnd, L"Access Denied or Cancelled.", L"Error", MB_OK | MB_ICONERROR); }
         }
         break;
     case WM_CLOSE: DestroyWindow(hwnd); break;
@@ -311,6 +508,22 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
                 310, 140, hwnd, NULL, GetModuleHandle(NULL), NULL);
             break;
         }
+        case IDM_FILE_SCHEDULE: {
+            WNDCLASSW wc = { 0 }; wc.lpfnWndProc = ScheduleWindowProc; wc.hInstance = GetModuleHandle(NULL);
+            wc.lpszClassName = L"AVZ_Sched_Class"; wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+            RegisterClassW(&wc);
+            CreateWindowExW(WS_EX_DLGMODALFRAME, L"AVZ_Sched_Class", L"Scan Schedule", WS_VISIBLE | WS_SYSMENU | WS_CAPTION,
+                GetSystemMetrics(SM_CXSCREEN) / 2 - 100, GetSystemMetrics(SM_CYSCREEN) / 2 - 75, 220, 150, hwnd, NULL, GetModuleHandle(NULL), NULL);
+            break;
+        }
+        case IDM_FILE_MONITOR: {
+            WNDCLASSW wc = { 0 }; wc.lpfnWndProc = MonitorWindowProc; wc.hInstance = GetModuleHandle(NULL);
+            wc.lpszClassName = L"AVZ_Mon_Class"; wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+            RegisterClassW(&wc);
+            CreateWindowExW(WS_EX_DLGMODALFRAME, L"AVZ_Mon_Class", L"Real-time Monitoring", WS_VISIBLE | WS_SYSMENU | WS_CAPTION,
+                GetSystemMetrics(SM_CXSCREEN) / 2 - 150, GetSystemMetrics(SM_CYSCREEN) / 2 - 110, 310, 220, hwnd, NULL, GetModuleHandle(NULL), NULL);
+            break;
+        }
         case IDC_BTN_ACTIVATE: {
             std::vector<wchar_t> key(256);
             GetWindowTextW(hEditKey, key.data(), 256);
@@ -326,13 +539,92 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
             break;
         }
         case IDC_BTN_SCAN: {
-            Log(LogLevel::Info, L"[UI] Scan button clicked.");
-            long status = SendScanRequest(L"C:\\");
-            if (status == 0) {
-                MessageBoxW(hwnd, L"Antivirus scan started successfully!", L"Scan", MB_OK + MB_ICONINFORMATION);
-            } else {
-                MessageBoxW(hwnd, L"Access Denied. Your license is invalid or expired.", L"License Error", MB_OK + MB_ICONERROR);
-                UpdateUIState();
+            wchar_t filePath[MAX_PATH] = { 0 };
+            OPENFILENAMEW ofn = { sizeof(OPENFILENAMEW) };
+            ofn.hwndOwner = hwnd;
+            ofn.lpstrFilter = L"All Files\0*.*\0";
+            ofn.lpstrFile = filePath;
+            ofn.nMaxFile = MAX_PATH;
+            ofn.Flags = OFN_FILEMUSTEXIST;
+
+            if (GetOpenFileNameW(&ofn)) {
+                bool useAho = (SendMessage(hChkAho, BM_GETCHECK, 0, 0) == BST_CHECKED);
+                std::wstring threat;
+                long status = SendScanFileRequest(filePath, useAho, threat);
+
+                if (status == 1) MessageBoxW(hwnd, (L"VIRUS DETECTED!\nFile: " + std::wstring(filePath) + L"\nThreat: " + threat).c_str(), L"Danger", MB_OK | MB_ICONWARNING);
+                else if (status == 0) MessageBoxW(hwnd, L"No threats found.", L"Safe", MB_OK | MB_ICONINFORMATION);
+            }
+            break;
+        }
+        case IDC_BTN_SCAN_DIR: {
+            IFileOpenDialog* pfd;
+            if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pfd)))) {
+                DWORD dwOptions; pfd->GetOptions(&dwOptions);
+                pfd->SetOptions(dwOptions | FOS_PICKFOLDERS);
+                if (SUCCEEDED(pfd->Show(hwnd))) {
+                    IShellItem* psi;
+                    if (SUCCEEDED(pfd->GetResult(&psi))) {
+                        PWSTR pszPath;
+                        if (SUCCEEDED(psi->GetDisplayName(SIGDN_FILESYSPATH, &pszPath))) {
+
+                            std::wstring pathStr = pszPath;
+                            bool useAho = (SendMessage(hChkAho, BM_GETCHECK, 0, 0) == BST_CHECKED);
+
+                            // Блокируем кнопку, чтобы не нажать дважды
+                            EnableWindow(hBtnScanDir, FALSE);
+                            SetWindowTextW(hBtnScanDir, L"Scanning...");
+
+                            // ЗАПУСК В ФОНОВОМ ПОТОКЕ
+                            std::thread([hwnd, pathStr, useAho]() {
+                                int scanned = 0, infected = 0;
+                                long status = SendScanDirRequest(pathStr, useAho, scanned, infected);
+
+                                // Возвращаем кнопку в исходное состояние
+                                EnableWindow(hBtnScanDir, TRUE);
+                                SetWindowTextW(hBtnScanDir, L"Scan Folder");
+
+                                if (status == 0) {
+                                    std::wstring msg = L"Folder Scan Complete.\nFiles scanned: " + std::to_wstring(scanned) + L"\nThreats found: " + std::to_wstring(infected);
+                                    MessageBoxW(hwnd, msg.c_str(), L"Scan Results", MB_OK | MB_ICONINFORMATION);
+                                } else if (status == 403) {
+                                    MessageBoxW(hwnd, L"Scan blocked. Active license required.", L"Error", MB_OK | MB_ICONERROR);
+                                }
+                                }).detach(); // Отсоединяем поток
+
+                            CoTaskMemFree(pszPath);
+                        }
+                        psi->Release();
+                    }
+                }
+                pfd->Release();
+            }
+            break;
+        }
+        case IDC_BTN_SCAN_ALL: {
+            if (MessageBoxW(hwnd, L"This will scan all drives. Proceed?", L"Full Scan", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                bool useAho = (SendMessage(hChkAho, BM_GETCHECK, 0, 0) == BST_CHECKED);
+
+                // Блокируем кнопку
+                EnableWindow(hBtnScanAll, FALSE);
+                SetWindowTextW(hBtnScanAll, L"Scanning in progress...");
+
+                // ЗАПУСК В ФОНОВОМ ПОТОКЕ
+                std::thread([hwnd, useAho]() {
+                    int scanned = 0, infected = 0;
+                    long status = SendScanAllDrivesRequest(useAho, scanned, infected);
+
+                    // Возвращаем кнопку
+                    EnableWindow(hBtnScanAll, TRUE);
+                    SetWindowTextW(hBtnScanAll, L"Full System Scan");
+
+                    if (status == 0) {
+                        std::wstring msg = L"Full System Scan Complete.\nFiles scanned: " + std::to_wstring(scanned) + L"\nThreats found: " + std::to_wstring(infected);
+                        MessageBoxW(hwnd, msg.c_str(), L"Scan Results", MB_OK | MB_ICONINFORMATION);
+                    } else if (status == 403) {
+                        MessageBoxW(hwnd, L"Scan blocked. Active license required.", L"Error", MB_OK | MB_ICONERROR);
+                    }
+                    }).detach();
             }
             break;
         }
@@ -383,6 +675,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
 }
 
 int RunUI(HINSTANCE hInstance, int nCmdShow, bool runHidden) {
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     uTaskbarRestartMsg = RegisterWindowMessageW(L"TaskbarCreated");
 
     const wchar_t CLASS_NAME[] = L"AVZ_CLIENT_WindowClass";
@@ -403,7 +696,7 @@ int RunUI(HINSTANCE hInstance, int nCmdShow, bool runHidden) {
         dwStyle,
         GetSystemMetrics(SM_CXSCREEN) / 2 - 200,
         GetSystemMetrics(SM_CYSCREEN) / 2 - 150,
-        400, 260, NULL, NULL, hInstance, NULL
+        400, 320, NULL, NULL, hInstance, NULL
     );
 
     if (!hMainWnd) return 0;

@@ -3,6 +3,8 @@
 #include <iostream>
 #include "service_rpc.h" 
 #include "license_mgr.h"
+#include "scanner_core.h"
+#include "task_mgr.h"
 #include "logging.h"
 #include "config.h"
 #include "process_mgr.h"
@@ -124,16 +126,88 @@ long RpcGetLicenseStatus(handle_t IDL_handle, wchar_t** expirationDate, wchar_t*
     return 1;
 }
 
-long RpcStartScan(handle_t IDL_handle, const wchar_t* path) {
+long RpcGetDatabaseInfo(handle_t IDL_handle, int* recordCount, wchar_t** releaseDate) {
     UNREFERENCED_PARAMETER(IDL_handle);
+    *recordCount = (int)ScannerCore::GetInstance().GetRecordCount();
 
-    // 11. При отсутствии лицензии блокируем антивирус
-    if (!LicenseManager::GetInstance().HasLicense()) {
-        Log(LogLevel::Error, L"[RPC Server] AntiVirus Scan blocked. No active license.");
-        return 403; 
+    std::wstring date = ScannerCore::GetInstance().GetDatabaseDate();
+    *releaseDate = (wchar_t*)midl_user_allocate((date.length() + 1) * sizeof(wchar_t));
+    wcscpy_s(*releaseDate, date.length() + 1, date.c_str());
+
+    return 0;
+}
+
+long RpcScanFile(handle_t IDL_handle, const wchar_t* filePath, boolean useAho, wchar_t** threatName) {
+    UNREFERENCED_PARAMETER(IDL_handle);
+    if (!LicenseManager::GetInstance().HasLicense()) return 403;
+
+    Log(LogLevel::Info, L"[RPC Server] Scanning file: " + std::wstring(filePath));
+    ScanResult result = ScannerCore::GetInstance().ScanFile(filePath, useAho == TRUE);
+
+    if (result.IsInfected) {
+        *threatName = (wchar_t*)midl_user_allocate((result.ThreatName.length() + 1) * sizeof(wchar_t));
+        wcscpy_s(*threatName, result.ThreatName.length() + 1, result.ThreatName.c_str());
+        return 1; // 1 = Заражен
     }
 
-    Log(LogLevel::Info, L"[RPC Server] AntiVirus Scan started successfully.");
+    *threatName = NULL;
+    return 0; // 0 = Чисто
+}
+
+long RpcScanDirectory(handle_t IDL_handle, const wchar_t* dirPath, boolean useAho, int* scannedCount, int* infectedCount) {
+    UNREFERENCED_PARAMETER(IDL_handle);
+    if (!LicenseManager::GetInstance().HasLicense()) return 403;
+
+    Log(LogLevel::Info, L"[RPC Server] Scanning directory: " + std::wstring(dirPath));
+    ScannerCore::GetInstance().ScanDirectory(dirPath, useAho == TRUE, *scannedCount, *infectedCount);
+
+    return 0; // Успешно завершено
+}
+
+long RpcScanAllDrives(handle_t IDL_handle, boolean useAho, int* scannedCount, int* infectedCount) {
+    UNREFERENCED_PARAMETER(IDL_handle);
+    if (!LicenseManager::GetInstance().HasLicense()) return 403;
+
+    Log(LogLevel::Info, L"[RPC Server] Full System Scan initiated.");
+    ScannerCore::GetInstance().ScanAllDrives(useAho == TRUE, *scannedCount, *infectedCount);
+    return 0;
+}
+
+long RpcSetSchedule(handle_t IDL_handle, int hour, int minute, boolean enabled) {
+    UNREFERENCED_PARAMETER(IDL_handle);
+    if (!IsCallerAdmin()) return 5;
+    TaskManager::GetInstance().SetSchedule(hour, minute, enabled == TRUE);
+    return 0;
+}
+
+long RpcGetSchedule(handle_t IDL_handle, int* hour, int* minute, boolean* enabled) {
+    UNREFERENCED_PARAMETER(IDL_handle);
+    bool bEn;
+    TaskManager::GetInstance().GetSchedule(*hour, *minute, bEn);
+    *enabled = bEn ? TRUE : FALSE;
+    return 0;
+}
+
+long RpcAddMonitorPath(handle_t IDL_handle, const wchar_t* path) {
+    UNREFERENCED_PARAMETER(IDL_handle);
+    if (!IsCallerAdmin()) return 5;
+    TaskManager::GetInstance().AddMonitorPath(path);
+    return 0;
+}
+
+long RpcClearMonitorPaths(handle_t IDL_handle) {
+    UNREFERENCED_PARAMETER(IDL_handle);
+    if (!IsCallerAdmin()) return 5;
+    TaskManager::GetInstance().ClearMonitorPaths();
+    return 0;
+}
+
+long RpcGetMonitorPaths(handle_t IDL_handle, wchar_t** pathsStr) {
+    UNREFERENCED_PARAMETER(IDL_handle);
+    std::wstring p = TaskManager::GetInstance().GetMonitoredPathsString();
+
+    *pathsStr = (wchar_t*)midl_user_allocate((p.length() + 1) * sizeof(wchar_t));
+    wcscpy_s(*pathsStr, p.length() + 1, p.c_str());
     return 0;
 }
 

@@ -4,8 +4,11 @@
 #include <fstream>
 #include <chrono>
 #include <iomanip>
+#include <mutex>
 
 #pragma comment(lib, "Shell32.lib")
+
+static std::mutex logMtx;
 
 static std::wstring GetCurrentExecutableName() {
     wchar_t exePath[MAX_PATH];
@@ -24,8 +27,9 @@ static std::wstring GetCurrentExecutableName() {
 }
 
 void Log(LogLevel level, const std::wstring& message) {
-    wchar_t appDataPath[MAX_PATH];
+    std::lock_guard<std::mutex> lock(logMtx);
 
+    wchar_t appDataPath[MAX_PATH];
     if (SHGetFolderPathW(NULL, CSIDL_COMMON_APPDATA, NULL, 0, appDataPath) != S_OK) return;
 
     std::wstring logDir = std::wstring(appDataPath) + L"\\AVZ Protection\\Logs";

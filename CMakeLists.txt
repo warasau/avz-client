@@ -46,6 +46,10 @@ set(SERVICE_SOURCES
     src/service/process_mgr.cpp
     src/service/http_client.cpp
     src/service/rpc_server.cpp
+    src/service/binary_reader.cpp
+    src/service/crypto_utils.cpp
+    src/service/scanner_core.cpp
+    src/service/task_mgr.cpp
     "${MIDL_OUT}/service_rpc_s.c"
     src/service/auth_mgr.cpp
     src/common/config.cpp

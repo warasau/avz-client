@@ -168,6 +168,34 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         return 1;
     }
 
+    // Внешнее управление: Установка расписания
+    if (cmdLine.find(L"--set-schedule") != std::wstring::npos) {
+        int argc = 0; LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+        if (argc >= 5) {
+            int h = _wtoi(argv[2]); int m = _wtoi(argv[3]); bool en = (_wtoi(argv[4]) != 0);
+            long status = SendSetSchedule(h, m, en);
+            LocalFree(argv);
+            return status;
+        }
+        if (argv) LocalFree(argv); return 1;
+    }
+
+    // Внешнее управление: Добавление пути в мониторинг
+    if (cmdLine.find(L"--add-monitor") != std::wstring::npos) {
+        int argc = 0; LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+        if (argc >= 3) {
+            long status = SendAddMonitorPath(argv[2]);
+            LocalFree(argv);
+            return status;
+        }
+        if (argv) LocalFree(argv); return 1;
+    }
+
+    // Внешнее управление: Очистка путей мониторинга
+    if (cmdLine.find(L"--clear-monitor") != std::wstring::npos) {
+        return SendClearMonitorPaths();
+    }
+
     Log(LogLevel::Info, L"[Client] Starting initialization...");
 
 
@@ -204,5 +232,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
 
     ReleaseMutex(hMutex);
     CloseHandle(hMutex);
+    CoUninitialize();
     return exitCode;
 }
