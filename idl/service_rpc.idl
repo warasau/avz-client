@@ -1,0 +1,52 @@
+[
+    uuid("5bd76ae0-debb-4ac6-bebc-b5fe832e0001"),
+    version(1.0)
+]
+interface service_rpc
+{
+    // Системные
+    long RpcStopService();
+    long RpcRequestClientLaunch(unsigned long sessionId, boolean hidden);
+
+    // Динамическая конфигурация сервера
+    long RpcSetServerConfig([in, string] const wchar_t* host, int port);
+    long RpcGetServerConfig([out, string] wchar_t** host, [out] int* port);
+
+    // 10.b Вход и выход
+    long RpcLogin([in, string] const wchar_t* username, [in, string] const wchar_t* password);
+    long RpcLogout();
+
+    // 10.a Получение информации об аутентифицированном пользователе
+    long RpcGetAuthStatus([out, string] wchar_t** username);
+
+    // 10.d Активация продукта
+    long RpcActivateLicense([in, string] const wchar_t* key);
+
+    // 10.c Получение информации об активной лицензии
+    long RpcGetLicenseStatus(
+        [out, string] wchar_t** expirationDate,
+        [out, string] wchar_t** productName
+    );
+
+    // 7. Информация об антивирусных базах
+    long RpcGetDatabaseInfo([out] int* recordCount, [out, string] wchar_t** releaseDate);
+
+    // 6. Операции сканирования
+    long RpcScanFile([in, string] const wchar_t* filePath, [in] boolean useAho, [out, string] wchar_t** threatName);
+    long RpcScanDirectory([in, string] const wchar_t* dirPath, [in] boolean useAho, [out] int* scannedCount, [out] int* infectedCount);
+
+    // Сканирование всех несъемных дисков
+    long RpcScanAllDrives([in] boolean useAho, [out] int* scannedCount, [out] int* infectedCount);
+
+    // 8. Расписание и Мониторинг
+    long RpcSetSchedule([in] int hour, [in] int minute, [in] boolean enabled);
+    long RpcGetSchedule([out] int* hour, [out] int* minute, [out] boolean* enabled);
+
+    long RpcAddMonitorPath([in, string] const wchar_t* path);
+    long RpcClearMonitorPaths();
+    long RpcGetMonitorPaths([out, string] wchar_t** pathsStr);
+}
+
+// cd idl
+// midl /env x64 service_rpc.idl
+// 225H-GGMS-UUHG-W2RT-COWA
